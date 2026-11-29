@@ -220,52 +220,33 @@ A file that has the primary language only is not an issue; its status is shown. 
 
 ## 6e. Audit rules
 
-Rules (software design, section 5.7) are applied after the audit produces its **Difference** records and before issues are built. Matching and baselines are not affected, except by equivalence rules, which are applied when comparing values so that equivalent values do not produce a difference at all.
+Rules (software design, section 5.7) are implemented in `application/rules.py`. The audit applies them per group: `audit_group(group, options, deferred, rules=effective)` compares with the equivalences in effect, then `apply_rules` sets each difference's check, priority and deciding scope and drops what a rule turns off. Matching and baselines are unchanged; equivalences decide only whether two values count as different.
 
-**File.** `rules.toml`, next to the profiles (default `~/.config/continuity-ledger/rules.toml`, or `--rules PATH`; `--preset strict|standard`). The profiles file may also hold the rules, so one file can describe a library. `rules.example.toml` in the repository uses invented names only.
+**File.** `rules.toml` (default `~/.config/continuity-ledger/rules.toml`, or `--rules PATH`; `--preset strict|standard` replaces the file's preset). `rules.example.toml` in the repository documents every section with invented names. Sections:
 
-```toml
-preset = "standard"            # strict = every difference, as in 0.1
+- `preset`: `standard` (the default for the CLI and GUI) or `strict` (every difference, the 0.1 behaviour). The Python API keeps strict when no rules are passed (`AuditOptions(rules=None)`), for compatibility.
+- `[checks]`: priority per check id (`critical`, `high`, `medium`, `low`, `off`). A family name (the difference kind, for example `channels_differs`) sets all its checks at once.
+- `[tolerances]`: `resolution_pct`, `duration_short_pct`, `size_low_pct`, `size_high_pct` (file size per minute against the group median).
+- `[equivalent]`: `channels_when_same_language`, `channel_layout_variants` (5.1 = 5.1(side)), `resolution_class` (SD / 720p / 1080p / 2160p; a change within a class is `video_resolution_minor`), `audio_codec_when_channels_match`, `subtitle_codec` (`exact` or `text-vs-image`), `subtitle_roles_count_as_language` (SDH, forced, signs), `external_subs_count_as_embedded`, `ignore_commentary`, `untagged_as_one` (untagged vs tagged audio is one low finding), `related_title_languages` (a Catalan tag with a "Spanish" title is not a conflict).
+- `[summary]`: `releases` (several release differences in one file, such as codec and resolution, become one `release_differs` line) and `varied_groups` (when most files of a group differ, minor findings become one `group_varies` line).
+- `[groups]`: `specials` and `extras`, each `compare`, `audio` (audio-language checks only) or `ignore`.
+- `[[require]]`: conditional language rules, `audio = LANG` or `subtitle = LANG`, `when = always | no-audio:LANG | audio:LANG`, and a priority. Forced and signs subtitles do not satisfy a subtitle requirement; SDH and external files do. With a `when` condition, untagged audio counts as the language unless `untagged` says otherwise. A missing requirement is a `required_missing` difference.
+- `[libraries."PATH"]` and `[shows."NAME"]`: the same sections per library (longest matching folder) and per show folder (with or without its `[tvdb-...]` tag). A show can also be set aside with `ignore = true` and a `reason`; its group is not audited and the reason is shown instead (`GroupAudit.ignored`).
 
-[checks]                       # priority per check: critical, high, medium, low, off
-default_differs = "low"
-order_differs = "off"
-video_bit_depth = "off"
-file_size = "medium"           # new check, see tolerances
+**Checks.** Each check has a family, a label, a description, its priority under each preset and the settings that affect it. They are, by family: `unreadable`; missing tracks (`missing_audio`, `missing_audio_additional` for a third or later language, `audio_untagged`, `missing_subtitle`, `missing_subtitle_additional`); show-wide audio (`missing_audio_show`, `missing_audio_show_partial`, `dub_not_yet`); extra tracks (`extra_audio`, `extra_subtitle`); defaults (`audio_default`, `subtitle_default`); order (`audio_order`, `subtitle_order`); codecs (`audio_codec`, `subtitle_codec`); channels (`channels_fewer` on the main audio track, `channels_mono`, `channels_fewer_dub` on another language's track, `channels_more`); video (`video_resolution`, `video_resolution_minor`, `video_codec`, `video_hdr`, `video_bit_depth`, `video_missing`); `duration_short`; `file_size`; language tags (`language_title_conflict`, `language_title_conflict_signs`, `language_from_title`); and the language-profile checks (`pref_missing_audio`, `pref_untagged_audio`, `pref_default`, `pref_missing_subtitle`). `continuity-ledger rules` lists them with both presets' priorities.
 
-[tolerances]
-resolution_pct = 10            # 704x480 matches 720x480
-duration_short_pct = 60
-size_low_pct = 50              # per minute, against the group median
-size_high_pct = 200
+The main audio track of a group is the main-role track most files have; the default flag decides only when most files agree on it.
 
-[equivalent]
-channels_when_same_language = true   # stereo vs 5.1
-channel_layout_variants = true       # 5.1 == 5.1(side)
-audio_codec_when_channels_match = true
-subtitle_codec = "text-vs-image"
-subtitle_roles_count_as_language = true   # SDH, forced, signs
-external_subs_count_as_embedded = true
-ignore_commentary = true
+**Resolution.** Values are resolved per file in this order: built-in defaults, the preset, the file's global values, the longest matching library, then the show. `RuleSet.effective(path, show)` returns `EffectiveRules`, where every value is paired with the scope that set it (`preset`, `global`, `library:/path`, `show:Name`); `continuity-ledger rules --show FOLDER` prints it.
 
-[[require]]                    # conditional language rules
-subtitle = "eng"
-when = "no-audio:eng"          # always | no-audio:LANG
-priority = "high"
+**API for the GUI.** All Qt-free:
 
-[libraries."/media/anime".checks]
-channels_differs = "low"
+- `load_rules(path, preset=None) -> RuleSet`; a problem raises `RulesError` with `path`, `line` and `key`. Unknown sections, keys, check ids, levels or language codes are errors, so a typo never silently turns a check off.
+- Registries for building the rules editor: `CHECKS` (id to `Check`), `FAMILIES`, `TOLERANCES`, `EQUIVALENCES`, `SUMMARIES`, `GROUP_SETTINGS` (each a `Setting` with strict and standard values and allowed choices).
+- `RuleSet.with_override(scope, check, priority)` and `RuleSet.with_ignored(show, reason)` return changed copies; `dump_rules(ruleset) -> str` writes TOML back (comments in an edited file are not kept).
+- `Difference.rule`, `rule_source` and `priority`, and `Issue.rule` and `rule_source`, say which check and scope decided each finding; they are also in the JSON report.
 
-[shows."Example Show".require]   # per-show override, same shape
-```
-
-**Model.** A `RuleSet` resolves, for a file, the effective checks, tolerances, equivalences and requirements: built-in defaults, then preset, then global file values, then library (longest prefix), then show. Each Difference carries the id of the rule that set its priority (`rule` field, also in JSON), and an issue whose rule says `off` is dropped before reporting. `priority_of` becomes the strict preset's table. `[[require]]` rules generalize the profile checks (`pref_missing_audio`, `pref_missing_subtitle`); existing profiles keep working and are translated into requirements.
-
-**Groups where every file differs** and long mixed runs are summarized into one issue per group (a presentation rule, on in *standard*). Specials stay excluded from show-wide checks.
-
-**Validation.** Unknown keys, check names or languages are errors with the line number, so a typo cannot silently turn a check off. `continuity-ledger rules --show [FOLDER]` prints the effective rules for a folder.
-
-**Measurement.** The *standard* preset is tuned against a real full-library audit run privately on the user's machine; only the rules and invented-title tests go into the repository, never the counts or titles.
+**Measurement.** The *standard* preset was tuned against a real full-library audit run privately on the user's machine. Only the rules and tests with invented titles are in the repository, never counts or titles from a real library.
 
 ## 7. External tool adapters
 
@@ -439,7 +420,6 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 ## 15. Open technical decisions
 
 - Minimum supported Qt version (proposed: PySide6 6.5 LTS or newer, on Python 3.11+).
-- Whether the *standard* rules preset becomes the default instead of *strict*.
 - Which PySide6 version to pin, and whether Windows and macOS are tested in CI for the GUI `.pyz`.
 - Whether MediaInfo is installed separately or included in selected packages.
 - Exact track matching algorithm and confidence thresholds.
