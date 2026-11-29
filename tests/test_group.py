@@ -42,3 +42,10 @@ def test_scanning_a_season_folder_directly_keeps_show_and_season():
     [group] = group_files(files, "Season 01", root_parent="Example Show (2015)")
     assert (group.key, group.show, group.season, group.how) == (
         "Example Show (2015)/Season 01", "Example Show (2015)", "Season 01", "season")
+
+
+def test_display_show_drops_id_tags():
+    from continuity_ledger.reports.tables import display_show
+    assert display_show("Example Show (2015) [tvdb-289886]") == "Example Show (2015)"
+    assert display_show("Example Movie (1999) {tmdb-42}") == "Example Movie (1999)"
+    assert display_show("Plain") == "Plain"

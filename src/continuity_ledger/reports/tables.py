@@ -365,6 +365,14 @@ def _resolution_label(video: Stream) -> str:
     return standard.get((video.width, video.height), f"{video.width}x{video.height}")
 
 
+_ID_TAG = re.compile(r"\s*[\[{](?:tvdb|tmdb|imdb|anidb)[-=][^\]}]*[\]}]", re.IGNORECASE)
+
+
+def display_show(name: str) -> str:
+    """Show name without Sonarr/Radarr id tags such as [tvdb-12345]."""
+    return _ID_TAG.sub("", name).strip() or name
+
+
 def video_text(media: MediaFile) -> str:
     video = media.video
     if video is None:
@@ -413,10 +421,10 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
                 "video": video_text(media),
                 "duration": _duration(media.duration),
                 "size_mb": _mb(media.size),
-                "show": audit.group.show,
+                "show": display_show(audit.group.show),
                 "season": audit.group.season,
                 "file": media.name,
-                "path": media.relative_path,
+                "path": "" if media.relative_path == media.name else media.relative_path,
             }
             marks: set[str] = set()
             if any(x.startswith("video ") for x in subjects):
