@@ -75,6 +75,19 @@ By default the audit is neutral. To also check files against the languages you p
 
 The first language must be present; the others are secondary. Add `--expect-default eng` to also flag files where that language is not the default track. Each file gets a Language status (`dual`, `jpn only`, `eng only`, ...) and files lacking the first language are reported as high priority. For per-library settings, an expected default track, expected subtitles and per-show exceptions, copy `profiles.example.toml` to `~/.config/continuity-ledger/profiles.toml`; it is then used automatically (`--no-profiles` turns it off).
 
+### Library catalog and offline use
+
+`--catalog PATH` on `scan` or `audit` keeps a SQLite snapshot of what was scanned: raw file data only, no grouping or flags. Later scans only probe new or changed files, update just the folder you scan, and mark files that disappeared as missing.
+
+```
+./continuity-ledger scan /media/anime --catalog ~/ledger/library.sqlite
+./continuity-ledger scan "/media/anime/Example Show (2020)" --catalog ~/ledger/library.sqlite   # refresh one show
+./continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/anime.xlsx
+./continuity-ledger export --catalog ~/ledger/library.sqlite --json ~/reports/library.json
+```
+
+`--offline` needs no access to the media, so a copy of the catalog file is enough on another computer. The catalog describes your library: keep it out of repositories.
+
 ### Reading the report
 
 - **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
@@ -82,7 +95,7 @@ The first language must be present; the others are secondary. Add `--expect-defa
 The spreadsheet is meant for reading. The JSON report has every detail, untruncated, for other tools (and later Ledgarr); the CSV files keep one value per column.
 - **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline; the Status column gives the file's highest priority and number of issues (`high 2`), or `ok`. Seasons are banded alternately.
 - **Issues:** sorted by priority (critical, high, medium, low). Consecutive episodes with the same difference are one row (`S01E03 to S01E07`; missing episode numbers are listed or counted). Missing audio is also checked across a whole show, so a dub that stops partway through is reported, and the show's most recent undubbed episodes are ranked low with a note.
-- **Tracks:** every track of every file, including files with dozens of subtitle tracks.
+- **Tracks:** every track of every file, including files with dozens of subtitle tracks. Left out above 5,000 files (it is slow to write and open); `--tracks` adds it back, and the JSON and CSV always have it.
 - **Legend:** what the symbols mean.
 
 The baseline is the most common track layout in the group, unless `--reference` names a file. When no layout is clearly most common, each track is compared on its own: a track most files have is expected, a track few files have is extra. Untagged (`und`) tracks are treated like any other language.

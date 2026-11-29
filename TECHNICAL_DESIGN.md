@@ -251,6 +251,10 @@ Operations should be cancellable before commit. Once a commit begins, cancellati
 
 SQLite stores the probe cache, session metadata, scan snapshots, grouping overrides and reference files, manual matching decisions, operation plans/results, and preferences. Media files themselves are never copied into the database. Session files should remain usable when source files are temporarily offline, while clearly marking stale or unavailable paths.
 
+**Library catalog.** `scan --catalog PATH` (also on `audit`) keeps a portable SQLite snapshot of the scanned libraries: per library root, every file's path relative to that root, size, modification time, status (`present`, `missing`, `unreadable`), first seen, last seen and last changed times, the raw ffprobe output, the external subtitle files found next to it, and the parsed streams. It contains no grouping, baselines or flags. Raw probe output is parsed again when the catalog is read, so parsing improvements apply without re-scanning. Re-scans only cover the scanned folder: new files are added, changed ones (size or date) re-probed, files no longer found marked `missing` (never deleted), and the rest of the catalog is left alone; a `--limit` scan never marks files missing. A scan history is kept in a `scans` table. Scanning a folder inside a known library updates that library; scanning a parent of known libraries merges them into one library rooted at the parent, so nothing is counted twice. The catalog is also used as a probe cache, falling back to the shared probe cache.
+
+`audit --catalog PATH --offline [FOLDER]` builds the usual reports from the catalog without reading the media, for example on a laptop with a copy of the file. `export --catalog PATH --json OUT` writes the raw data as one JSON document, or JSON Lines with `--jsonl`; `--raw` adds the ffprobe output and `--changed-since TIME|last` limits it to files added, changed or gone missing since then. A GUI is expected to open the catalog directly.
+
 The probe cache is keyed by path, size and modification time, so re-auditing an unchanged library does not re-probe files. The database location is configurable and defaults to the user's data directory, never the scan root. The cache, sessions and reports describe the user's library and are treated as personal data.
 
 ## 10. Interfaces
@@ -280,6 +284,9 @@ continuity-ledger scan /media/anime                      # probe and cache, read
 continuity-ledger audit /media/anime --xlsx audit.xlsx    # group, compare, write report
 continuity-ledger audit "/media/anime/Example Show (2020)" --reference "S01E01" --json audit.json
 continuity-ledger compare file-a.mkv file-b.mkv --output comparison.json
+continuity-ledger scan /media/anime --catalog ~/ledger/library.sqlite      # update the catalog
+continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx audit.xlsx
+continuity-ledger export --catalog ~/ledger/library.sqlite --json all.json --changed-since last
 continuity-ledger tools
 ```
 
@@ -298,6 +305,8 @@ Division of responsibility: Continuity Ledger finds and describes inconsistencie
 - Use a task queue with progress, cancellation, and per-file locks.
 - Cache probe results and invalidate when file identity changes.
 - Avoid loading full media files into memory.
+- Keep memory flat for large libraries: a catalog scan stores each file as soon as it is probed (committing every 200 files, so an interrupted scan keeps its progress) and keeps only unreadable files in memory; XLSX reports use openpyxl's write-only mode and the JSON report is written group by group. Measured on synthetic data: 30,000 files audited with XLSX and JSON reports in about 240 MB.
+- Audit results are not stored. The audit takes about a second for 30,000 files, so a GUI recomputes it from the catalog for whatever it shows; only reports are slow to write.
 - Stream tool output and cap retained diagnostic logs.
 - Profile before introducing native extensions or rewriting components in a lower-level language.
 

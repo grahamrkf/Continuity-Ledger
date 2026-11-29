@@ -34,53 +34,65 @@ def write_csv(result: AuditResult, directory: str | Path, audio_slots: int = 4, 
     return written
 
 
-def to_json(result: AuditResult) -> dict:
-    groups = []
-    for audit in result.groups:
-        groups.append({
-            "key": audit.group.key,
-            "show": audit.group.show,
-            "season": audit.group.season,
-            "grouped_by": audit.group.how,
-            "baseline": {"source": audit.baseline_source, "layout": audit.baseline_layout},
-            "layouts": [{"layout": text, "files": count} for text, count in audit.layouts.items()],
-            "track_groups": [
-                {"id": tg.id, "type": tg.type, "language": tg.language, "role": tg.role,
-                 "ordinal": tg.ordinal, "label": tg.label}
-                for kind in audit.track_groups for tg in audit.track_groups[kind]
-            ],
-            "files": [
-                {
-                    "relative_path": m.relative_path,
-                    "size": m.size,
-                    "mtime": m.mtime,
-                    "container": m.container,
-                    "duration": m.duration,
-                    "bitrate": m.bitrate,
-                    "streams": [asdict(s) for s in m.streams],
-                    "track_groups": {k: s.index for k, s in audit.assignments[m.relative_path].items()},
-                    "language_status": audit.language_status.get(m.relative_path),
-                    "profile": audit.profiles.get(m.relative_path),
-                }
-                for m in audit.group.files
-            ],
-            "differences": [asdict(d) for d in audit.differences],
-        })
+def _group_json(audit) -> dict:
+    return {
+        "key": audit.group.key,
+        "library": audit.group.library,
+        "show": audit.group.show,
+        "season": audit.group.season,
+        "grouped_by": audit.group.how,
+        "baseline": {"source": audit.baseline_source, "layout": audit.baseline_layout},
+        "layouts": [{"layout": text, "files": count} for text, count in audit.layouts.items()],
+        "track_groups": [
+            {"id": tg.id, "type": tg.type, "language": tg.language, "role": tg.role,
+             "ordinal": tg.ordinal, "label": tg.label}
+            for kind in audit.track_groups for tg in audit.track_groups[kind]
+        ],
+        "files": [
+            {
+                "relative_path": m.relative_path,
+                "size": m.size,
+                "mtime": m.mtime,
+                "container": m.container,
+                "duration": m.duration,
+                "bitrate": m.bitrate,
+                "streams": [asdict(s) for s in m.streams],
+                "track_groups": {k: s.index for k, s in audit.assignments[m.relative_path].items()},
+                "language_status": audit.language_status.get(m.relative_path),
+                "profile": audit.profiles.get(m.relative_path),
+            }
+            for m in audit.group.files
+        ],
+        "differences": [asdict(d) for d in audit.differences],
+    }
+
+
+def _header_json(result: AuditResult) -> dict:
     return {
         "schema_version": JSON_SCHEMA_VERSION,
         "tool": {"name": "continuity-ledger", "version": __version__,
                  "matching_algorithm": ALGORITHM_VERSION},
         "scan_root": result.root,
         "options": result.meta,
-        "groups": groups,
-        "unreadable": [{"relative_path": m.relative_path, "error": m.probe_error} for m in result.unreadable],
     }
+
+
+def to_json(result: AuditResult) -> dict:
+    return {**_header_json(result), "groups": [_group_json(a) for a in result.groups],
+            "unreadable": [{"relative_path": m.relative_path, "error": m.probe_error} for m in result.unreadable]}
 
 
 def write_json(result: AuditResult, path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(result), indent=2, ensure_ascii=False), encoding="utf-8")
+    # Written group by group so a large library never needs the whole document in memory.
+    header = json.dumps(_header_json(result), indent=1, ensure_ascii=False)
+    with path.open("w", encoding="utf-8") as out:
+        out.write(header[:-2] + ',\n "groups": [\n')
+        for i, audit in enumerate(result.groups):
+            out.write((",\n" if i else "") + json.dumps(_group_json(audit), ensure_ascii=False))
+        unreadable = [{"relative_path": m.relative_path, "error": m.probe_error} for m in result.unreadable]
+        out.write('\n ],\n "unreadable": ' + json.dumps(unreadable, ensure_ascii=False) + "\n}\n")
     return path
 
 
@@ -100,3 +112,55 @@ def summary_lines(result: AuditResult, limit: int = 20) -> list[str]:
     if len(ranked) > limit:
         lines.append(f"  ... and {len(ranked) - limit} more groups")
     return lines
+
+
+CATALOG_SCHEMA_VERSION = 1
+
+
+def _catalog_file(row, raw: bool) -> dict:
+    from continuity_ledger.infrastructure.catalog import media_from_row
+    media = media_from_row(row) if row["status"] != "missing" else None
+    item = {
+        "library": row["library_root"],
+        "relative_path": row["relative_path"],
+        "status": row["status"],
+        "size": row["size"],
+        "mtime": row["mtime"],
+        "first_seen": row["first_seen"],
+        "last_seen": row["last_seen"],
+        "last_changed": row["last_changed"],
+        "probe_error": row["probe_error"],
+        "container": media.container if media else None,
+        "duration": media.duration if media else None,
+        "bitrate": media.bitrate if media else None,
+        "streams": [asdict(s) for s in media.streams] if media else [],
+    }
+    if raw:
+        item["probe"] = json.loads(row["probe"]) if row["probe"] else None
+    return item
+
+
+def write_catalog_json(catalog, path: str | Path, jsonl: bool = False, raw: bool = False,
+                       changed_since: str | None = None, include_missing: bool = False) -> int:
+    """Raw file data from a catalog: no grouping, baselines or flags. Returns the file count."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = {
+        "schema": "continuity-ledger-catalog", "schema_version": CATALOG_SCHEMA_VERSION,
+        "tool": {"name": "continuity-ledger", "version": __version__},
+        "changed_since": changed_since,
+        "libraries": [{"root": r["root"], "name": r["name"], "added": r["added"]} for r in catalog.libraries()],
+    }
+    rows = catalog.rows(include_missing=include_missing, changed_since=changed_since)
+    count = 0
+    with path.open("w", encoding="utf-8") as out:
+        if jsonl:
+            out.write(json.dumps({"header": header}, ensure_ascii=False) + "\n")
+            for row in rows:
+                out.write(json.dumps(_catalog_file(row, raw), ensure_ascii=False) + "\n")
+                count += 1
+        else:
+            files = [_catalog_file(row, raw) for row in rows]
+            count = len(files)
+            json.dump({**header, "files": files}, out, ensure_ascii=False, indent=1)
+    return count

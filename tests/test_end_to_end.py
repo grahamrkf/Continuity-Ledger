@@ -32,7 +32,7 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
     # Fixed layout: no wrapped cells, fixed row height.
     for row in files.iter_rows(min_row=2):
         assert all(not c.alignment.wrap_text for c in row)
-    assert {files.row_dimensions[i].height for i in range(2, files.max_row + 1)} == {15}
+    assert files.sheet_format.defaultRowHeight == 15 and files.sheet_format.customHeight
 
     assert rows["S01E04"]["Status"] == "low 1"
     issues = list(wb["Issues"].iter_rows(min_row=2, values_only=True))
@@ -91,3 +91,13 @@ def test_prefer_adds_language_column(example_season: Path, tmp_path: Path):
 @needs_ffmpeg
 def test_missing_profiles_file_is_an_error(example_season: Path, tmp_path: Path):
     assert main(["audit", str(example_season), "--no-cache", "-q", "--profiles", str(tmp_path / "none.toml")]) == 2
+
+
+@needs_ffmpeg
+def test_tracks_sheet_can_be_left_out(example_season: Path, tmp_path: Path):
+    out = tmp_path / "r.xlsx"
+    assert main(["audit", str(example_season), "--xlsx", str(out), "--no-cache", "-q", "--no-tracks",
+                 "--json", str(tmp_path / "r.json")]) == 0
+    assert "Tracks" not in openpyxl.load_workbook(out).sheetnames
+    import json
+    assert json.loads((tmp_path / "r.json").read_text())["groups"][0]["library"].endswith("library")
