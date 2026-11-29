@@ -121,7 +121,7 @@ def _progress(quiet: bool):
     return report
 
 
-def _run_scan(args: argparse.Namespace):
+def _run_scan(args: argparse.Namespace, keep_files: bool = True):
     if not ffprobe.ffprobe_path():
         print("Error: ffprobe was not found. Install FFmpeg (it includes ffprobe).", file=sys.stderr)
         raise SystemExit(2)
@@ -151,9 +151,12 @@ def _run_scan(args: argparse.Namespace):
         cache = ChainCache(catalog, cache)
     started = catalog_now()
     try:
-        result = scan(root, options, cache, _progress(args.quiet))
         if catalog is not None:
-            counts = catalog.record_scan(result.files, scope, started, mark_missing=not args.limit)
+            catalog.begin_scan()
+        result = scan(root, options, cache, _progress(args.quiet),
+                      on_file=catalog.record_file if catalog is not None else None, keep_files=keep_files)
+        if catalog is not None:
+            counts = catalog.finish_scan(scope, started, mark_missing=not args.limit)
     finally:
         cache.close()
         if catalog is not None:
@@ -162,7 +165,7 @@ def _run_scan(args: argparse.Namespace):
         print(f"Catalog {args.catalog}: {counts['added']} added, {counts['changed']} changed, "
               f"{counts['missing']} now missing, {counts['unchanged']} unchanged.", file=sys.stderr)
     if not args.quiet:
-        print(f"Scanned {len(result.files)} files ({result.probed} probed, {result.cached} from cache, "
+        print(f"Scanned {result.seen} files ({result.probed} probed, {result.cached} from cache, "
               f"{len(result.unreadable)} unreadable).", file=sys.stderr)
         if result.retried:
             print(f"{result.retried} files needed a second ffprobe attempt.", file=sys.stderr)
@@ -290,7 +293,7 @@ def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    result = _run_scan(args)
+    result = _run_scan(args, keep_files=False)  # only the catalog/cache need the data
     for media in result.unreadable:
         print(f"unreadable: {media.relative_path}: {media.probe_error}")
     return 0

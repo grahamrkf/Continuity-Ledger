@@ -32,7 +32,7 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
     # Fixed layout: no wrapped cells, fixed row height.
     for row in files.iter_rows(min_row=2):
         assert all(not c.alignment.wrap_text for c in row)
-    assert {files.row_dimensions[i].height for i in range(2, files.max_row + 1)} == {15}
+    assert files.sheet_format.defaultRowHeight == 15 and files.sheet_format.customHeight
 
     assert rows["S01E04"]["Status"] == "low 1"
     issues = list(wb["Issues"].iter_rows(min_row=2, values_only=True))

@@ -305,6 +305,8 @@ Division of responsibility: Continuity Ledger finds and describes inconsistencie
 - Use a task queue with progress, cancellation, and per-file locks.
 - Cache probe results and invalidate when file identity changes.
 - Avoid loading full media files into memory.
+- Keep memory flat for large libraries: a catalog scan stores each file as soon as it is probed (committing every 200 files, so an interrupted scan keeps its progress) and keeps only unreadable files in memory; XLSX reports use openpyxl's write-only mode and the JSON report is written group by group. Measured on synthetic data: 30,000 files audited with XLSX and JSON reports in about 240 MB.
+- Audit results are not stored. The audit takes about a second for 30,000 files, so a GUI recomputes it from the catalog for whatever it shows; only reports are slow to write.
 - Stream tool output and cap retained diagnostic logs.
 - Profile before introducing native extensions or rewriting components in a lower-level language.
 

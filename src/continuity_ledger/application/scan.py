@@ -48,6 +48,7 @@ class ScanResult:
     files: list[MediaFile] = field(default_factory=list)
     cached: int = 0
     probed: int = 0
+    seen: int = 0  # files scanned, including any not kept in ``files``
     retried: int = 0  # files that failed once and were probed again
     skipped_extras: list[str] = field(default_factory=list)  # extras folders left out, relative to the root
 
@@ -109,7 +110,12 @@ def scan(
     options: ScanOptions | None = None,
     cache: ProbeCache | NullCache | None = None,
     progress: Callable[[int, int, str], None] | None = None,
+    on_file: Callable[[MediaFile], None] | None = None,
+    keep_files: bool = True,
 ) -> ScanResult:
+    """Probe every file under ``root``. ``on_file`` is called for each file as soon as it is
+    done (for example to store it in a catalog). With ``keep_files=False`` only unreadable
+    files are kept in the result, so memory stays flat for very large libraries."""
     options = options or ScanOptions()
     cache = cache or NullCache()
     root_path = Path(root).expanduser().resolve()
@@ -156,7 +162,11 @@ def scan(
 
     with ThreadPoolExecutor(max_workers=max(1, options.workers)) as pool:
         for done, (media, from_cache) in enumerate(pool.map(probe_one, paths), 1):
-            result.files.append(media)
+            if on_file is not None:
+                on_file(media)
+            if keep_files or media.probe_error is not None:
+                result.files.append(media)
+            result.seen += 1
             if from_cache:
                 result.cached += 1
             elif media.probe_error is None:

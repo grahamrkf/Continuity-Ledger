@@ -173,49 +173,61 @@ class Catalog:
 
     # ----- recording a scan -------------------------------------------------------
 
-    def record_scan(self, files: list[MediaFile], scope: str, started: str, mark_missing: bool = True) -> dict:
-        """Store the files of one scan of the current library; returns counts."""
+    def begin_scan(self) -> None:
         if self._library is None:
-            raise CatalogError("open_library() must be called before record_scan()")
-        lib_id, root = self._library
-        stamp = now()
-        counts = {"seen": 0, "added": 0, "changed": 0, "missing": 0, "unreadable": 0, "unchanged": 0}
-        seen: set[str] = set()
-        unchanged: list[tuple[str, int]] = []
+            raise CatalogError("open_library() must be called before scanning")
+        self._stamp = now()
+        self._counts = {"seen": 0, "added": 0, "changed": 0, "missing": 0, "unreadable": 0, "unchanged": 0}
+        self._seen: set[str] = set()
+        self._pending = 0
+
+    def record_file(self, media: MediaFile) -> None:
+        """Store one scanned file as soon as it is probed, then forget its raw probe data,
+        so a scan of any size keeps memory flat and an interrupted scan keeps its progress."""
+        lib_id, _ = self._library
+        stamp, counts = self._stamp, self._counts
+        rel = self._rel(media.path)
+        self._seen.add(rel)
+        counts["seen"] += 1
+        status = "unreadable" if media.probe_error else "present"
+        counts["unreadable"] += status == "unreadable"
+        sidecars = _dump([asdict(s) for s in media.streams if s.external])
         with self._lock:
-            for media in files:
-                rel = self._rel(media.path)
-                seen.add(rel)
-                counts["seen"] += 1
-                status = "unreadable" if media.probe_error else "present"
-                counts["unreadable"] += status == "unreadable"
-                version, data = self._probes.get(media.path, (None, None))
-                sidecars = _dump([asdict(s) for s in media.streams if s.external])
-                old = self._index.get(rel)
-                if old is None:
-                    counts["added"] += 1
-                    self._db.execute(
-                        "INSERT INTO files (library_id, relative_path, size, mtime, status, first_seen,"
-                        " last_seen, last_changed, probe_error, tool_version, probe, sidecars, streams)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (lib_id, rel, media.size, media.mtime, status, stamp, stamp, stamp, media.probe_error,
-                         version, _dump(data), sidecars, _dump([asdict(s) for s in media.streams])))
-                    continue
+            version, data = self._probes.pop(media.path, (None, None))
+            old = self._index.get(rel)
+            if old is None:
+                counts["added"] += 1
+                self._db.execute(
+                    "INSERT INTO files (library_id, relative_path, size, mtime, status, first_seen,"
+                    " last_seen, last_changed, probe_error, tool_version, probe, sidecars, streams)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (lib_id, rel, media.size, media.mtime, status, stamp, stamp, stamp, media.probe_error,
+                     version, _dump(data), sidecars, _dump([asdict(s) for s in media.streams])))
+            else:
                 changed = (old["size"] != media.size or abs(old["mtime"] - media.mtime) > 1e-6
                            or old["status"] != status or (old["sidecars"] or "[]") != sidecars)
                 if not changed:
                     counts["unchanged"] += 1
-                    unchanged.append((stamp, old["id"]))
-                    continue
-                counts["changed"] += 1
-                self._db.execute(
-                    "UPDATE files SET size = ?, mtime = ?, status = ?, last_seen = ?, last_changed = ?,"
-                    " probe_error = ?, tool_version = COALESCE(?, tool_version), probe = COALESCE(?, probe),"
-                    " sidecars = ?, streams = ? WHERE id = ?",
-                    (media.size, media.mtime, status, stamp, stamp, media.probe_error, version,
-                     _dump(data) if data is not None else None, sidecars,
-                     _dump([asdict(s) for s in media.streams]), old["id"]))
-            self._db.executemany("UPDATE files SET last_seen = ? WHERE id = ?", unchanged)
+                    self._db.execute("UPDATE files SET last_seen = ? WHERE id = ?", (stamp, old["id"]))
+                else:
+                    counts["changed"] += 1
+                    self._db.execute(
+                        "UPDATE files SET size = ?, mtime = ?, status = ?, last_seen = ?, last_changed = ?,"
+                        " probe_error = ?, tool_version = COALESCE(?, tool_version),"
+                        " probe = COALESCE(?, probe), sidecars = ?, streams = ? WHERE id = ?",
+                        (media.size, media.mtime, status, stamp, stamp, media.probe_error, version,
+                         _dump(data) if data is not None else None, sidecars,
+                         _dump([asdict(s) for s in media.streams]), old["id"]))
+            self._pending += 1
+            if self._pending >= 200:
+                self._db.commit()
+                self._pending = 0
+
+    def finish_scan(self, scope: str, started: str, mark_missing: bool = True) -> dict:
+        """Mark files in the scanned folder that were not seen as missing, and log the scan."""
+        lib_id, _ = self._library
+        stamp, counts = self._stamp, self._counts
+        with self._lock:
             if mark_missing:
                 rows = self._db.execute(
                     "SELECT id, relative_path FROM files WHERE library_id = ? AND status != 'missing'",
@@ -223,18 +235,25 @@ class Catalog:
                 for row in rows:
                     rel = row["relative_path"]
                     in_scope = not scope or rel == scope or rel.startswith(scope + "/")
-                    if in_scope and rel not in seen:
+                    if in_scope and rel not in self._seen:
                         counts["missing"] += 1
                         self._db.execute("UPDATE files SET status = 'missing', last_changed = ? WHERE id = ?",
                                          (stamp, row["id"]))
             self._db.execute(
                 "INSERT INTO scans (library_id, scope, started, finished, seen, added, changed, missing,"
                 " unreadable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (lib_id, scope, started, stamp, counts["seen"], counts["added"], counts["changed"],
+                (lib_id, scope, started, now(), counts["seen"], counts["added"], counts["changed"],
                  counts["missing"], counts["unreadable"]))
             self._db.commit()
             self._probes.clear()
         return counts
+
+    def record_scan(self, files: list[MediaFile], scope: str, started: str, mark_missing: bool = True) -> dict:
+        """Store all files of one scan at once (convenience for callers that already have them)."""
+        self.begin_scan()
+        for media in files:
+            self.record_file(media)
+        return self.finish_scan(scope, started, mark_missing)
 
     # ----- reading ------------------------------------------------------------------
 

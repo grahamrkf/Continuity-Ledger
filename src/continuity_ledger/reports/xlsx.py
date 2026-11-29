@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -41,89 +42,81 @@ OK_FONT = Font(color="2E7D32")
 DIFF_FONT = Font(bold=True, color="1F1F1F")
 
 
-def _write_sheet(ws, table: Table, freeze: str = "A2") -> None:
-    ws.append([c.header for c in table.columns])
-    for row in table.rows:
-        ws.append(row)
+def _cell(ws, value, font=None, fill=None, alignment=NO_WRAP, border=None):
+    cell = WriteOnlyCell(ws, value=value)
+    cell.alignment = alignment
+    if font is not None:
+        cell.font = font
+    if fill is not None:
+        cell.fill = fill
+    if border is not None:
+        cell.border = border
+    return cell
+
+
+def _setup(ws, table: Table, freeze: str, border=None) -> None:
+    """Widths, row height, frozen panes, filter and header row. Must come before the data rows."""
     ws.sheet_format.defaultRowHeight = ROW_HEIGHT
     ws.sheet_format.customHeight = True
     for i, column in enumerate(table.columns, 1):
         ws.column_dimensions[get_column_letter(i)].width = column.width
-    for cell in ws[1]:
-        cell.fill = HEADER_FILL
-        cell.font = HEADER_FONT
-        cell.alignment = HEADER_ALIGN
-    keys = {c.key: i for i, c in enumerate(table.columns, 1)}
-    for r, row_cells in enumerate(ws.iter_rows(min_row=2, max_row=len(table.rows) + 1), 0):
-        ws.row_dimensions[r + 2].height = ROW_HEIGHT
-        flagged = r in table.flagged_rows
-        for cell in row_cells:
-            cell.alignment = NO_WRAP
-            if flagged:
-                cell.fill = ROW_FILL
-    for r, key in table.marked:
-        ws.cell(row=r + 2, column=keys[key]).fill = DIFF_FILL
-    ws.row_dimensions[1].height = ROW_HEIGHT + 3
     ws.freeze_panes = freeze
     if table.rows:
         ws.auto_filter.ref = f"A1:{get_column_letter(len(table.columns))}{len(table.rows) + 1}"
+    ws.append([_cell(ws, c.header, HEADER_FONT, HEADER_FILL, HEADER_ALIGN, border) for c in table.columns])
+
+
+def _write_sheet(ws, table: Table, freeze: str = "A2", priority_col: str | None = None) -> None:
+    """Write a table row by row (write-only workbook: low memory for large libraries)."""
+    _setup(ws, table, freeze)
+    keys = [c.key for c in table.columns]
+    marked: dict[int, set[str]] = {}
+    for r, key in table.marked:
+        marked.setdefault(r, set()).add(key)
+    for r, row in enumerate(table.rows):
+        fill = ROW_FILL if r in table.flagged_rows else None
+        marks = marked.get(r, ())
+        cells = []
+        for key, value in zip(keys, row):
+            font, cell_fill, align = None, DIFF_FILL if key in marks else fill, NO_WRAP
+            if key == priority_col and value in LEVEL_FILLS:
+                font, cell_fill, align = LEVEL_FONTS[value], LEVEL_FILLS[value], CENTER
+            cells.append(_cell(ws, value, font, cell_fill, align))
+        ws.append(cells)
 
 
 def _write_overview(ws, table: tables.Overview) -> None:
     """Files sheet: one cell per track, banded by group, outliers shaded and marked."""
-    ws.append([c.header for c in table.columns])
-    for row in table.rows:
-        ws.append(row)
-    ws.sheet_format.defaultRowHeight = ROW_HEIGHT
-    ws.sheet_format.customHeight = True
-    for i, column in enumerate(table.columns, 1):
-        ws.column_dimensions[get_column_letter(i)].width = column.width
-    for cell in ws[1]:
-        cell.fill = HEADER_FILL
-        cell.font = HEADER_FONT
-        cell.alignment = HEADER_ALIGN
-        cell.border = GRID
-    kinds = [c.kind for c in table.columns]
     keys = [c.key for c in table.columns]
-    for r, row_cells in enumerate(ws.iter_rows(min_row=2, max_row=len(table.rows) + 1), 0):
-        ws.row_dimensions[r + 2].height = ROW_HEIGHT
-        banded = table.group_of_row[r] % 2 == 1
-        for i, cell in enumerate(row_cells):
-            cell.border = GRID
-            cell.alignment = RIGHT if kinds[i] == "number" or keys[i] in ("duration",) else NO_WRAP
-            if banded:
-                cell.fill = BAND_FILL
-            if cell.value == tables.MISSING:
-                cell.font = MISSING_FONT
-                cell.alignment = CENTER
-        status = row_cells[keys.index("status")]
-        status.alignment = CENTER
-        level = table.levels[r]
-        if level:
-            status.fill = LEVEL_FILLS[level]
-            status.font = LEVEL_FONTS[level]
-        elif status.value == "ok":
-            status.font = OK_FONT
+    _setup(ws, table, "D2" if "language" in keys else "C2", GRID)
+    kinds = [c.kind for c in table.columns]
+    marked: dict[int, set[str]] = {}
     for r, key in table.marked:
-        cell = ws.cell(row=r + 2, column=keys.index(key) + 1)
-        cell.fill = DIFF_FILL
-        cell.font = DIFF_FONT
-    ws.row_dimensions[1].height = ROW_HEIGHT + 3
-    ws.freeze_panes = "D2" if "language" in keys else "C2"
-    if table.rows:
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(table.columns))}{len(table.rows) + 1}"
+        marked.setdefault(r, set()).add(key)
+    for r, row in enumerate(table.rows):
+        banded = table.group_of_row[r] % 2 == 1
+        level = table.levels[r]
+        marks = marked.get(r, ())
+        cells = []
+        for i, (key, value) in enumerate(zip(keys, row)):
+            align = RIGHT if kinds[i] == "number" or key == "duration" else NO_WRAP
+            font, fill = None, BAND_FILL if banded else None
+            if value == tables.MISSING:
+                font, align = MISSING_FONT, CENTER
+            if key == "status":
+                align = CENTER
+                if level:
+                    font, fill = LEVEL_FONTS[level], LEVEL_FILLS[level]
+                elif value == "ok":
+                    font = OK_FONT
+            if key in marks:
+                font, fill = DIFF_FONT, DIFF_FILL
+            cells.append(_cell(ws, value, font, fill, align, GRID))
+        ws.append(cells)
 
 
 def _write_issues(ws, table: tables.IssueSheet) -> None:
-    _write_sheet(ws, table, freeze="E2")
-    col = [c.key for c in table.columns].index("priority") + 1
-    for r in range(len(table.rows)):
-        cell = ws.cell(row=r + 2, column=col)
-        level = cell.value
-        if level in LEVEL_FILLS:
-            cell.fill = LEVEL_FILLS[level]
-            cell.font = LEVEL_FONTS[level]
-            cell.alignment = CENTER
+    _write_sheet(ws, table, freeze="E2", priority_col="priority")
 
 
 def _legend(ws, result: AuditResult) -> None:
@@ -164,22 +157,16 @@ def _legend(ws, result: AuditResult) -> None:
         ("Audio 1, 2 ... / Subtitle 1, 2 ...", "track groups of the row's own season, most common first;"
                                               " extra groups are counted in +A / +S and listed on the Tracks sheet"),
     ]
-    for line in lines:
-        ws.append(list(line))
     ws.column_dimensions["A"].width = 24
     ws.column_dimensions["B"].width = 120
-    ws["A1"].font = Font(bold=True, size=13)
-    for row in ws.iter_rows():
-        for cell in row:
-            cell.alignment = NO_WRAP
+    for i, (a, b) in enumerate(lines):
+        ws.append([_cell(ws, a, Font(bold=True, size=13) if i == 0 else None), _cell(ws, b)])
 
 
 def write_xlsx(result: AuditResult, path: str | Path, audio_slots: int = 4, sub_slots: int = 4) -> Path:
     path = Path(path)
-    wb = Workbook()
-    summary = wb.active
-    summary.title = "Summary"
-    _write_sheet(summary, tables.summary_table(result))
+    wb = Workbook(write_only=True)
+    _write_sheet(wb.create_sheet("Summary"), tables.summary_table(result))
     _write_overview(wb.create_sheet("Files"), tables.overview_table(result, audio_slots, sub_slots))
     _write_issues(wb.create_sheet("Issues"), tables.issue_summary_table(result))
     _write_sheet(wb.create_sheet("Tracks"), tables.tracks_table(result), freeze="C2")

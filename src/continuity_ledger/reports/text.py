@@ -34,53 +34,64 @@ def write_csv(result: AuditResult, directory: str | Path, audio_slots: int = 4, 
     return written
 
 
-def to_json(result: AuditResult) -> dict:
-    groups = []
-    for audit in result.groups:
-        groups.append({
-            "key": audit.group.key,
-            "show": audit.group.show,
-            "season": audit.group.season,
-            "grouped_by": audit.group.how,
-            "baseline": {"source": audit.baseline_source, "layout": audit.baseline_layout},
-            "layouts": [{"layout": text, "files": count} for text, count in audit.layouts.items()],
-            "track_groups": [
-                {"id": tg.id, "type": tg.type, "language": tg.language, "role": tg.role,
-                 "ordinal": tg.ordinal, "label": tg.label}
-                for kind in audit.track_groups for tg in audit.track_groups[kind]
-            ],
-            "files": [
-                {
-                    "relative_path": m.relative_path,
-                    "size": m.size,
-                    "mtime": m.mtime,
-                    "container": m.container,
-                    "duration": m.duration,
-                    "bitrate": m.bitrate,
-                    "streams": [asdict(s) for s in m.streams],
-                    "track_groups": {k: s.index for k, s in audit.assignments[m.relative_path].items()},
-                    "language_status": audit.language_status.get(m.relative_path),
-                    "profile": audit.profiles.get(m.relative_path),
-                }
-                for m in audit.group.files
-            ],
-            "differences": [asdict(d) for d in audit.differences],
-        })
+def _group_json(audit) -> dict:
+    return {
+        "key": audit.group.key,
+        "show": audit.group.show,
+        "season": audit.group.season,
+        "grouped_by": audit.group.how,
+        "baseline": {"source": audit.baseline_source, "layout": audit.baseline_layout},
+        "layouts": [{"layout": text, "files": count} for text, count in audit.layouts.items()],
+        "track_groups": [
+            {"id": tg.id, "type": tg.type, "language": tg.language, "role": tg.role,
+             "ordinal": tg.ordinal, "label": tg.label}
+            for kind in audit.track_groups for tg in audit.track_groups[kind]
+        ],
+        "files": [
+            {
+                "relative_path": m.relative_path,
+                "size": m.size,
+                "mtime": m.mtime,
+                "container": m.container,
+                "duration": m.duration,
+                "bitrate": m.bitrate,
+                "streams": [asdict(s) for s in m.streams],
+                "track_groups": {k: s.index for k, s in audit.assignments[m.relative_path].items()},
+                "language_status": audit.language_status.get(m.relative_path),
+                "profile": audit.profiles.get(m.relative_path),
+            }
+            for m in audit.group.files
+        ],
+        "differences": [asdict(d) for d in audit.differences],
+    }
+
+
+def _header_json(result: AuditResult) -> dict:
     return {
         "schema_version": JSON_SCHEMA_VERSION,
         "tool": {"name": "continuity-ledger", "version": __version__,
                  "matching_algorithm": ALGORITHM_VERSION},
         "scan_root": result.root,
         "options": result.meta,
-        "groups": groups,
-        "unreadable": [{"relative_path": m.relative_path, "error": m.probe_error} for m in result.unreadable],
     }
+
+
+def to_json(result: AuditResult) -> dict:
+    return {**_header_json(result), "groups": [_group_json(a) for a in result.groups],
+            "unreadable": [{"relative_path": m.relative_path, "error": m.probe_error} for m in result.unreadable]}
 
 
 def write_json(result: AuditResult, path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(result), indent=2, ensure_ascii=False), encoding="utf-8")
+    # Written group by group so a large library never needs the whole document in memory.
+    header = json.dumps(_header_json(result), indent=1, ensure_ascii=False)
+    with path.open("w", encoding="utf-8") as out:
+        out.write(header[:-2] + ',\n "groups": [\n')
+        for i, audit in enumerate(result.groups):
+            out.write((",\n" if i else "") + json.dumps(_group_json(audit), ensure_ascii=False))
+        unreadable = [{"relative_path": m.relative_path, "error": m.probe_error} for m in result.unreadable]
+        out.write('\n ],\n "unreadable": ' + json.dumps(unreadable, ensure_ascii=False) + "\n}\n")
     return path
 
 
