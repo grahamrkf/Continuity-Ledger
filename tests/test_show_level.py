@@ -139,3 +139,12 @@ def test_norwegian_bokmal_tag_matches_norwegian_title():
 
 def test_range_ends_on_a_single_episode():
     assert episode_range(["S05E16", "S05E17-E19"]) == "S05E16 to S05E19"
+
+
+def test_untagged_vs_tagged_audio_in_a_season_is_low():
+    files = [media(f"e{i}.mkv", [audio("und")]) for i in range(4)] + [media("e9.mkv", [audio("eng")])]
+    group = MediaGroup(key="x/Shorts 1930", show="x", season="", how="folder", files=files)
+    from continuity_ledger.domain.models import AuditResult
+    issues = build_issues(AuditResult(root="/x", groups=[audit_group(group, AuditOptions())]))
+    assert {(i.priority, i.kind, i.actual) for i in issues} >= {("low", "missing_track", "tagged audio instead")}
+    assert not [i for i in issues if i.priority == "high"]

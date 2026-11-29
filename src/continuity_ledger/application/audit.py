@@ -56,6 +56,18 @@ def layout_text(assigned: dict[str, Stream], labels: dict[str, str]) -> str:
     return " | ".join(parts)
 
 
+def _swap_text(missing: str, extra: list[str]) -> str:
+    """ "missing", or a note that the file has the same kind of audio with or without a tag."""
+    kind, language, role, _ = missing.split(":")
+    if kind != "audio" or role != "main":
+        return "missing"
+    for key in extra:
+        k, lang, r, _ = key.split(":")
+        if k == "audio" and r == "main" and (lang == "und") != (language == "und"):
+            return "untagged audio instead" if lang == "und" else "tagged audio instead"
+    return "missing"
+
+
 def _defaults(assigned: dict[str, Stream], kind: str, labels: dict[str, str]) -> str:
     ids = [k for k, s in assigned.items() if k.startswith(kind + ":") and s.default]
     return ", ".join(labels[k] for k in ids) or "none"
@@ -128,9 +140,12 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
             ids = list(assignments[media.relative_path])
             if file_layouts[media.relative_path] == baseline_layout:
                 continue
+            sub_rank = {tg.id: i for i, tg in enumerate(track_groups["subtitle"])}
             for key in base_ids:
                 if key not in ids and key not in deferred:
-                    diff(media, "missing_track", f"{key.split(':')[0]} {labels[key]}", "present", "missing")
+                    expected = "present, additional" if sub_rank.get(key, 0) > 0 else "present"
+                    diff(media, "missing_track", f"{key.split(':')[0]} {labels[key]}", expected,
+                         _swap_text(key, [k for k in ids if k not in base_ids]))
             for key in ids:
                 if key not in base_ids and key not in deferred:
                     diff(media, "extra_track", f"{key.split(':')[0]} {labels[key]}", "absent", "present")

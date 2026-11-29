@@ -37,6 +37,8 @@ def priority_of(diff: Difference) -> str:
         return "high"
     if kind == "missing_in_show":
         return "high" if diff.actual == "missing" else "low"
+    if kind == "missing_track" and diff.actual.endswith("audio instead"):
+        return "low"
     if kind == "missing_track":
         if subject.startswith("audio "):
             return "high"
