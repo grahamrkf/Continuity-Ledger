@@ -248,6 +248,8 @@ class MainWindow(QMainWindow):
         act = QAction("&Open catalog…", self, shortcut=QKeySequence.Open, triggered=self.choose_catalog)
         file_menu.addAction(act)
         file_menu.addAction(QAction("Open &demo catalog", self, triggered=self.open_demo))
+        file_menu.addAction(QAction("Re&load catalog", self, shortcut=QKeySequence("Ctrl+Shift+R"),
+                                    triggered=self.reload_catalog))
         self.recent_menu = file_menu.addMenu("Open &recent")
         file_menu.addSeparator()
         file_menu.addAction(QAction("&Quit", self, shortcut=QKeySequence.Quit, triggered=self.close))
@@ -609,6 +611,11 @@ class MainWindow(QMainWindow):
             self._reopen()
         elif self.view is None:
             self.open_catalog(path)
+
+    def reload_catalog(self) -> None:
+        """Read the open catalog again, for example after a scan on the server updated it."""
+        if self.view is not None:
+            self._reopen()
 
     def _reopen(self) -> None:
         """Read the catalog again after a scan, keeping the selection."""
@@ -1141,9 +1148,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="continuity-ledger-gui", description="Read-only catalog viewer.")
     parser.add_argument("catalog", nargs="?", help="library catalog (SQLite) to open")
     parser.add_argument("--demo", action="store_true", help="open a demo catalog with invented shows")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--self-test", action="store_true",
+                        help="open the demo catalog without showing a window, check it loads, and quit "
+                             "(for checking a packaged build)")
     args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
+    app.setDesktopFileName("continuity-ledger")  # matches the .desktop file, for the taskbar icon
+    icon = Path(__file__).with_name("icon.svg")
+    if icon.is_file():
+        from PySide6.QtGui import QIcon
+        app.setWindowIcon(QIcon(str(icon)))
     apply_theme(app, load_settings().get("theme", "system"))
     window = MainWindow()
     window.show()
@@ -1154,3 +1172,41 @@ def main(argv: list[str] | None = None) -> int:
     elif window.settings.get("recent"):
         window.open_catalog(window.settings["recent"][0])
     return app.exec()
+
+
+def self_test(timeout: float = 60) -> int:
+    """Load the demo catalog in a hidden window and report what was found. Exit code 0 when it worked."""
+    import time
+
+    from PySide6 import __version__ as pyside_version
+    from PySide6.QtCore import QTimer, qVersion
+
+    from continuity_ledger.infrastructure import ffprobe
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
+    window = MainWindow()
+    window.open_demo()
+    deadline = time.monotonic() + timeout
+    result = {"code": 1}
+
+    def check() -> None:
+        done = window.view is not None and len(window.trees) == len(window.libraries) > 0
+        if done or time.monotonic() > deadline:
+            result["code"] = 0 if done else 1
+            window.close()
+            app.quit()
+        else:
+            QTimer.singleShot(100, check)
+
+    QTimer.singleShot(0, check)
+    app.exec()
+    print(f"{APP_NAME} {__version__}: Qt {qVersion()}, PySide6 {pyside_version}, "
+          f"platform {app.platformName()}")
+    print(f"ffprobe: {ffprobe.ffprobe_path() or 'not found'} ({ffprobe.ffprobe_version() or '-'})")
+    if result["code"] == 0:
+        print(f"demo catalog: {len(window.libraries)} libraries audited - ok")
+    else:
+        print("demo catalog: audit did not finish - FAILED")
+    return result["code"]

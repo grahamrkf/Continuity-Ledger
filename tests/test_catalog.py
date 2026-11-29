@@ -90,3 +90,16 @@ def test_scanning_a_parent_folder_absorbs_an_earlier_show_scan(example_season: P
         assert db.execute("SELECT COUNT(*) FROM libraries").fetchone()[0] == 1
         paths = [r for (r,) in db.execute("SELECT relative_path FROM files")]
     assert all(p.startswith("Example Show (2020)/Season 01/") for p in paths)
+
+
+def test_readonly_uri_for_local_and_windows_paths():
+    from continuity_ledger.infrastructure.catalog import readonly_uri
+
+    assert readonly_uri("/home/me/my ledger/library.sqlite", windows=False) == \
+        "file:///home/me/my%20ledger/library.sqlite?mode=ro"
+    assert readonly_uri("/srv/a?b#c.sqlite", windows=False) == "file:///srv/a%3Fb%23c.sqlite?mode=ro"
+    assert readonly_uri("C:\\Users\\me\\library.sqlite", windows=True) == \
+        "file:///C:/Users/me/library.sqlite?mode=ro"
+    # A network share: SQLite allows no host in the URI, so the path keeps its two leading slashes.
+    assert readonly_uri("\\\\server\\media\\library.sqlite", windows=True) == \
+        "file:////server/media/library.sqlite?mode=ro"

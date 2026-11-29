@@ -1,7 +1,7 @@
 # Continuity Ledger — Technical Design Document
 
 **Status:** Draft  
-**Version:** 0.4
+**Version:** 0.5
 
 ## 1. Architectural approach
 
@@ -44,7 +44,7 @@ Do not make the core import GUI modules or depend on command-line output intende
 - **Stream-copy operations and extraction outside Matroska:** FFmpeg (never used to re-encode).
 - **Reports:** openpyxl for XLSX; the standard library for CSV and JSON.
 - **Testing:** pytest; fixtures containing small, redistributable sample media or generated test assets.
-- **Packaging:** Python package plus platform-specific desktop packaging when mature.
+- **Packaging:** a pure-Python `.pyz` and wheel for the CLI, and PyInstaller builds of the GUI and CLI with Qt and ffprobe included: an AppImage for Linux and a portable zip for Windows (section 12).
 
 Python is appropriate because the program coordinates subprocesses, file I/O, metadata normalization, comparison, and UI state. The heavy decoding, encoding, and muxing work is performed by native media tools, so rewriting the coordinator in C/C++ would not normally improve end-to-end processing performance.
 
@@ -81,7 +81,7 @@ src/continuity_ledger/
 │   └── json.py
 ├── cli/
 │   └── main.py
-├── gui/                      # only package that imports Qt
+├── gui/                      # only package that imports Qt (and icon.svg)
 │   ├── app.py                # QApplication, main window, entry point
 │   ├── workers.py            # background audit / scan tasks
 │   ├── session.py            # GUI session file (reference files, profile, layout)
@@ -92,6 +92,8 @@ src/continuity_ledger/
 │   └── views/                # widgets, delegates (track cells, markers)
 └── __main__.py
 ```
+
+Outside `src/`: `packaging/` holds the PyInstaller spec, the bundle entry point, the AppImage's `AppRun` and `.desktop` file, the icon and the license texts for bundles; `tools/` holds `build_pyz.py` and `build_bundle.py`.
 
 Keep domain and application layers free of Qt types and subprocess-specific details. Infrastructure adapters translate external tool results into normalized domain objects.
 
@@ -383,16 +385,31 @@ Division of responsibility: Continuity Ledger finds and describes inconsistencie
 
 ## 12. Dependency and packaging strategy
 
-**Downloads.** Two release files, built by the release workflow from the same source:
+Changed in v0.5: the GUI ships as native bundles with everything included, instead of a GUI `.pyz` that downloads Qt on first start (the v0.4 plan). The bundles need no network, no Python and no FFmpeg on the user's computer, which is what users asked for; the download-on-first-start design is dropped.
 
-- `continuity-ledger.pyz`: the CLI, as today (pure Python plus openpyxl).
-- `continuity-ledger-gui.pyz`: the GUI plus the CLI code, pure Python, one file for Linux, Windows and macOS.
+**Release files.** The release workflow (`.github/workflows/release.yml`) builds every file for each pull request, so packaging breakage shows before a tag, and attaches them to a draft release for a `v*` tag:
 
-Python's zip importer cannot load native extension modules, so PySide6 cannot be inside a `.pyz`. On start the GUI looks for PySide6 in this order: already importable (installed with pip or a distribution package); a private folder `<user data>/continuity-ledger/qt/<PySide6 version>-<platform tag>/`. If neither has it, a small dialog (Tk, which ships with Python on Windows and macOS; plain terminal text if Tk is missing, as on a minimal Debian) offers to download it. The download fetches the `PySide6_Essentials` and `shiboken6` wheels for the running platform and Python from PyPI, checks their SHA-256 against the PyPI metadata, and unpacks them into the private folder (wheels are zip files, so no pip is needed). This is the only network access, it happens only after the user agrees, and `--qt-path DIR` or an installed PySide6 avoids it entirely. The pinned PySide6 version is part of the release.
+| File | Built by | Contents |
+| --- | --- | --- |
+| `continuity-ledger-<v>.pyz` | `tools/build_pyz.py` | All Python code including `gui/`, plus openpyxl. Runs with any Python 3.11+; `gui` imports PySide6 only when asked for. Needs ffprobe from the system. |
+| `continuity_ledger-<v>-py3-none-any.whl`, sdist | `python -m build` | The package; `[gui]` extra adds PySide6. |
+| `continuity-ledger-gui-<v>-x86_64.AppImage` | `tools/build_bundle.py` on AlmaLinux 9 | PyInstaller folder with both executables, Qt, the X11/Wayland platform plugins and the libraries they need, ffprobe, licenses. |
+| `continuity-ledger-gui-<v>-windows-x64.zip` | `tools/build_bundle.py` on Windows | The same folder for Windows, zipped. Portable: no installer, no registry. |
+| `SHA256SUMS` | release job | Checksums of all of the above. |
 
-**Offline bundles.** Each release also carries one zip per platform (`continuity-ledger-gui-<version>-linux-x86_64.zip`, `-linux-aarch64`, `-windows-x64`, `-macos`), holding the same GUI `.pyz` plus a `qt/` folder with the unpacked PySide6 wheels and their license files. The GUI looks for `qt/` next to itself first, so an unpacked bundle runs with no download, which suits a laptop without network or a pinned, verified setup. PySide6 wheels are built for the stable Python ABI (abi3), so one bundle per OS and CPU works with every supported Python version. Qt and PySide6 are LGPL: the bundle ships them unmodified as separate libraries, with their license texts and a link to their source, and users can replace the `qt/` folder with their own build.
+**Bundle layout.** `packaging/continuity-ledger.spec` builds one PyInstaller folder (`onedir`, which starts much faster than `onefile` with Qt) with two executables over the same files: `continuity-ledger-gui` (windowed on Windows) and `continuity-ledger` (console). Both run `packaging/entry.py`, which starts the CLI for the `continuity-ledger` executable or when the first argument is a CLI command (`audit`, `scan`, `export`, `rules`, `tools`, or `cli …`), and the GUI otherwise. The AppImage's `AppRun` starts the GUI executable, or the CLI when the AppImage is called through a symlink named `continuity-ledger`. The CLI path never imports Qt, so the AppImage works on a headless server. Unused Qt modules (QML, Quick, network, multimedia, PDF, WebEngine) are excluded.
 
-`pip install continuity-ledger[gui]` also works for users who prefer it. Native bundles (AppImage, Windows installer, macOS app) are possible later, but are not needed for the single-file goal.
+**Build base and compatibility.** The Qt wheels need glibc 2.34, so the AppImage is built on AlmaLinux 9 (glibc 2.34) and runs on Ubuntu 22.04, Debian 12, RHEL 9, current Fedora and newer. PyInstaller bundles the X11 helper libraries (`libxcb-cursor`, `libxkbcommon-x11`, the `xcb-util` family), fontconfig, freetype, D-Bus and GLib, and leaves out what must match the user's graphics driver (libGL, libEGL, libdrm, `libxcb`, `libwayland-*`), which every desktop has. The AppImage uses the static type-2 runtime, so it needs no `libfuse2`; without FUSE it runs with `--appimage-extract-and-run`. Only x86-64 is built for now; aarch64 Linux and macOS can be added as further jobs.
+
+**Checks in CI.** Each bundle is started in the workflow: `--version`, `tools` (and that the bundled ffprobe is the one found), and the GUI's `--self-test`, which loads the demo catalog in a hidden window and exits non-zero if its audit does not finish. The AppImage runs on the offscreen and the X11 (Xvfb) platforms, then in plain `debian:12`, `ubuntu:22.04` and `fedora` containers with only the graphics libraries installed, and scans and audits generated test files. The Windows zip runs both executables on the native `windows` platform. The test suite also runs on Windows.
+
+**Pinned inputs.** `packaging/requirements-bundle.txt` pins PyInstaller, PySide6 and openpyxl. ffprobe comes from the static LGPL builds of FFmpeg's release branch by BtbN/FFmpeg-Builds (currently `n8.1`), checked against that release's `checksums.sha256`; the build moves with that branch's fixes, and the archive name and checksum used are recorded in the bundle's `licenses/THIRD-PARTY.txt`.
+
+**ffprobe lookup.** `infrastructure/ffprobe.py` uses, in order: `$CONTINUITY_LEDGER_FFPROBE`; in a frozen build, `tools/ffprobe` next to the executable; `ffprobe` on `PATH`. A packaged build therefore always probes with the version it was tested with, unless the user chooses otherwise.
+
+**Licenses.** Continuity Ledger is MIT. Qt and PySide6 are LGPL v3 and ship unmodified as separate shared libraries that a user can replace; FFmpeg's ffprobe is an LGPL build run as a separate program. Each bundle carries `licenses/` with the license texts (LGPL v3 and GPL v3 from `packaging/licenses/`, FFmpeg's, openpyxl's) and `THIRD-PARTY.txt` with versions and source links. The `.pyz` contains only MIT code.
+
+**Signing.** The Windows executables are not code-signed, so SmartScreen may warn on first start; the README explains it. Signing needs a certificate and is a later decision.
 
 The application should detect required external binaries and their versions at startup.
 
@@ -401,7 +418,7 @@ The application should detect required external binaries and their versions at s
 - FFmpeg: optional, for stream-copy operations outside Matroska.
 - MediaInfo: optional enrichment.
 
-The GUI should remain useful for scanning/comparison when optional editing tools are absent, while clearly disabling unsupported operations. Provide installation guidance per platform. A later Windows/macOS package may bundle tools only after reviewing each dependency's redistribution terms and license obligations. Do not assume the MIT license of this repository changes third-party licenses.
+The GUI should remain useful for scanning/comparison when optional editing tools are absent, while clearly disabling unsupported operations. Provide installation guidance per platform. Bundles include ffprobe (LGPL build, see above); any further bundled tool needs the same review of its redistribution terms and license obligations. Do not assume the MIT license of this repository changes third-party licenses.
 
 ## 13. Security
 
@@ -429,7 +446,7 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 ## 15. Open technical decisions
 
 - Minimum supported Qt version (proposed: PySide6 6.5 LTS or newer, on Python 3.11+).
-- Which PySide6 version to pin, and whether Windows and macOS are tested in CI for the GUI `.pyz`.
+- Whether to add aarch64 Linux and macOS bundles, and whether to sign the Windows executables.
 - Whether MediaInfo is installed separately or included in selected packages.
 - Exact track matching algorithm and confidence thresholds.
 - Majority threshold for choosing a baseline, and how many track groups per type the Files sheet shows before folding the rest into the Tracks sheet.

@@ -1,0 +1,11 @@
+#!/bin/sh
+# AppImage entry point. Run as is it opens the GUI; with a CLI command it runs the CLI:
+#   ./Continuity-Ledger.AppImage                          # GUI
+#   ./Continuity-Ledger.AppImage scan /media/anime --catalog ~/ledger/library.sqlite
+# A symlink to the AppImage named continuity-ledger always runs the CLI.
+HERE="$(dirname "$(readlink -f "$0")")"
+APP="$HERE/usr/lib/continuity-ledger"
+case "$(basename "${ARGV0:-$0}")" in
+  continuity-ledger|continuity-ledger.*) exec "$APP/continuity-ledger" "$@" ;;
+esac
+exec "$APP/continuity-ledger-gui" "$@"
