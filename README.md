@@ -68,7 +68,9 @@ A read-only viewer for catalogs. It opens a catalog (also a copy on another comp
 - the issues of what you selected, grouped by priority. Clicking an issue selects its files;
 - every track of the selected file, and why it was reported.
 
-Viewing never writes to the catalog. The rules preset can be switched in the toolbar, and **Rules → Use rules file** loads a `rules.toml`.
+Viewing never writes to the catalog. The rules preset can be switched in the toolbar. **Rules → Edit rules** shows every check, setting and requirement for everywhere, a library or a show, and saves `rules.toml` (the CLI reads the same file). Right-click an issue to stop reporting it, or lower or raise it, for that show, its library or everywhere.
+
+**Scan → Scan profiles** saves named sets of folders and scan settings in `~/.config/continuity-ledger/scans.toml` and runs them with progress and Cancel; right-click a library, show or season to re-scan just that folder. The CLI runs the same profiles: `continuity-ledger scan --profile anime`. Scanning needs the media folders on the computer running the GUI.
 
 ```bash
 # Qt for Python (about 100 MB), in its own environment so system Python stays untouched

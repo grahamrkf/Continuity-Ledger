@@ -66,3 +66,45 @@ def test_filter_and_preset(window):
     window.preset_box.setCurrentIndex(window.preset_box.findText("strict"))
     window.pool.waitForDone(10000)
     assert window.rules.preset == "strict"
+
+
+def test_rules_dialog_saves_a_file_the_cli_reads(window, tmp_path, qtbot):
+    from continuity_ledger.application.rules import load_rules
+    from continuity_ledger.gui.rules_dialog import RulesDialog
+
+    roots, shows = window._scope_names()
+    dialog = RulesDialog(window.rules, roots, shows, window, path=tmp_path / "rules.toml",
+                         scope="show:Pebble & Pip (2015)")
+    dialog.applied.connect(window._rules_applied)
+    row = next(r for r in range(dialog.checks.rowCount()) if dialog.checks.item(r, 0).data(0x0100) == "channels_fewer")
+    dialog.checks.cellWidget(row, 3).setCurrentText("low")
+    assert "low  (show:Pebble & Pip (2015))" == dialog.checks.item(row, 4).text()
+    dialog.save()
+    saved = load_rules(tmp_path / "rules.toml")
+    assert saved.shows["Pebble & Pip (2015)"].checks == {"channels_fewer": "low"}
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    assert window.rules.source == str(tmp_path / "rules.toml")
+
+
+def test_right_click_override_turns_an_issue_off(window, tmp_path, qtbot):
+    window.nav.setCurrentItem(window.nav.topLevelItem(1))
+    window._override("show:Pebble & Pip (2015)", "duration_short", "off")
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    window._refresh_files()
+    texts = [window.issues.topLevelItem(0).child(i).text(0) for i in range(window.issues.topLevelItem(0).childCount())]
+    assert not any("shorter" in t for t in texts) and any("channels" in t for t in texts)
+    assert (tmp_path / "config" / "continuity-ledger" / "rules.toml").exists()
+
+
+def test_scan_dialog_saves_profiles(window, tmp_path):
+    from continuity_ledger.application.scan_profiles import load_scan_profiles
+    from continuity_ledger.gui.scan_dialog import ScanDialog
+
+    dialog = ScanDialog(window, catalog="/tmp/lib.sqlite", path=tmp_path / "scans.toml")
+    dialog.name.setText("anime")
+    dialog._folder_item(str(tmp_path))
+    dialog.exclude.setText("@eaDir, .Trash")
+    assert dialog.save()
+    profile = load_scan_profiles(tmp_path / "scans.toml")["anime"]
+    assert profile.folders == [str(tmp_path)] and profile.exclude_dirs == ["@eaDir", ".Trash"]
+    assert profile.catalog == "/tmp/lib.sqlite"

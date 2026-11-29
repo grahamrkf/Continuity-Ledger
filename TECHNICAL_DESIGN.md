@@ -352,6 +352,8 @@ Section 5.6 of the software design describes what the GUI shows. Technically:
 
 **Headers at each level.** For every show and season the file model computes the values shared by all its files (per column) and puts them in the header row; file rows return an empty display value for cells equal to the header, unless "Show all values" is on. Columns that are constant within a season are hidden for that season's rows. The computation is per group and cached with the audit result.
 
+**Scanning from the GUI.** Scan profiles (`application/scan_profiles.py`) are named sets of folders, a catalog and scan settings (skipped folder names, extras, sidecar subtitles, minimum size, file types, parallel reads, probe cache), stored in `~/.config/continuity-ledger/scans.toml`. The GUI's **Scan → Scan profiles** dialog creates, edits and runs them; `continuity-ledger scan --profile NAME` runs the same profile from the CLI (`--scan-profiles PATH` for another file). Right-clicking a library, show or season re-scans just that folder into the open catalog, with the settings of a profile that covers it. Scans run in a worker with progress and Cancel; a cancelled scan keeps what it recorded and marks nothing missing. Only the scan opens the catalog for writing; the view reloads it afterwards. A folder that is not reachable on this computer disables the scan with the reason. Running the GUI on one computer while the media is mounted at a different path is a later addition (path mapping).
+
 **Settings.** Recent catalogs, profiles path and path mappings are stored in `~/.config/continuity-ledger/gui.toml`, not in Qt-specific registries, so they are readable and portable.
 
 ### Future Ledgarr integration

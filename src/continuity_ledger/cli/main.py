@@ -32,7 +32,7 @@ def _add_scan_args(p: argparse.ArgumentParser, root_optional: bool = False) -> N
     if root_optional:
         p.add_argument("root", type=Path, nargs="?",
                        help="library root, show, season folder, or a single file "
-                            "(with --offline: optional, defaults to every library in the catalog)")
+                            "(optional with audit --offline, which then uses every library in the catalog, or scan --profile)")
     else:
         p.add_argument("root", type=Path, help="library root, show, season folder, or a single file")
     p.add_argument("--catalog", type=Path, metavar="PATH",
@@ -103,7 +103,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help="allow writing reports inside the scanned folder")
 
     p_scan = sub.add_parser("scan", help="probe files and fill the cache, without a report")
-    _add_scan_args(p_scan)
+    _add_scan_args(p_scan, root_optional=True)
+    p_scan.add_argument("--profile", metavar="NAME",
+                        help="scan the folders of a saved scan profile with its settings (see --scan-profiles)")
+    p_scan.add_argument("--scan-profiles", type=Path, metavar="PATH",
+                        help="scan profiles file (default ~/.config/continuity-ledger/scans.toml)")
 
     p_export = sub.add_parser("export", help="write a catalog's raw file data as JSON (no grouping or flags)")
     p_export.add_argument("--catalog", type=Path, required=True, metavar="PATH", help="library catalog")
@@ -328,9 +332,44 @@ def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    if args.profile:
+        return _scan_profile(args)
+    if args.root is None:
+        print("Error: give the folder to scan, or --profile NAME.", file=sys.stderr)
+        return 2
     result = _run_scan(args, keep_files=False)  # only the catalog/cache need the data
     for media in result.unreadable:
         print(f"unreadable: {media.relative_path}: {media.probe_error}")
+    return 0
+
+
+def _scan_profile(args: argparse.Namespace) -> int:
+    """scan --profile NAME: the profile's folders and settings; --catalog and --limit still apply."""
+    from continuity_ledger.application.scan_profiles import ScanProfileError, load_scan_profiles, run_profile
+    if not ffprobe.ffprobe_path():
+        print("Error: ffprobe was not found. Install FFmpeg (it includes ffprobe).", file=sys.stderr)
+        return 2
+    try:
+        profiles = load_scan_profiles(args.scan_profiles)
+        if args.profile not in profiles:
+            names = ", ".join(profiles) or "none"
+            raise ScanProfileError(f"no scan profile named {args.profile!r} (profiles: {names})")
+        profile = profiles[args.profile]
+        if args.no_cache:
+            profile.use_cache = False
+        folders = [str(args.root)] if args.root else None
+        progress = Progress(args.quiet)
+        results = run_profile(profile, folders, args.catalog, lambda f, d, t, n: progress.probe(d, t, n),
+                              lambda f, dirs, files: progress.listing(dirs, files),
+                              cache_path=args.cache, limit=args.limit)
+    except ScanProfileError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    if not args.quiet:
+        for r in results:
+            c = r.counts
+            print(f"{r.folder}: {c['added']} added, {c['changed']} changed, {c['missing']} now missing, "
+                  f"{c['unchanged']} unchanged ({r.probed} probed)", file=sys.stderr)
     return 0
 
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QStyleFactory, QCheckBox, QComboBox, QFileDialog, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QApplication, QMenu, QStyleFactory, QCheckBox, QComboBox, QFileDialog, QHeaderView, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QSplitter, QTextBrowser, QToolBar, QTreeView, QTreeWidget, QTreeWidgetItem,
     QWidget,
 )
@@ -26,7 +26,7 @@ from continuity_ledger.application.issues import PRIORITIES, Issue
 from continuity_ledger.application.library_view import (
     RANK, FileRow, GroupView, LibraryInfo, LibraryTree, LibraryView, default_rules,
 )
-from continuity_ledger.application.rules import PRESETS, RulesError, RuleSet
+from continuity_ledger.application.rules import PRESETS, RulesError, RuleSet, default_rules_path
 from continuity_ledger.gui.models import FileTreeModel, Node, counts_text, set_theme, theme
 from continuity_ledger.infrastructure.catalog import CatalogError
 from continuity_ledger.reports.tables import KIND_TEXT, display_show, episode_range, short_names, track_text
@@ -189,6 +189,15 @@ class MainWindow(QMainWindow):
 
         self.mode_label = QLabel()
         self.statusBar().addPermanentWidget(self.mode_label)
+        from continuity_ledger.gui.scan_dialog import ScanProgress
+        self.scan_progress = ScanProgress()
+        self.scan_progress.setMaximumWidth(520)
+        self.scan_progress.finished.connect(self._rescan_finished)
+        self.statusBar().addWidget(self.scan_progress, 1)
+        self.nav.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.nav.customContextMenuRequested.connect(self._nav_menu)
+        self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.issues.customContextMenuRequested.connect(self._issue_menu)
         self._menus()
 
     def _menus(self) -> None:
@@ -210,7 +219,12 @@ class MainWindow(QMainWindow):
             act.setChecked(self.settings.get("theme", "system") == name)
             group.addAction(act)
             theme_menu.addAction(act)
+        scan_menu = self.menuBar().addMenu("&Scan")
+        scan_menu.addAction(QAction("Scan &profiles…", self, triggered=self.scan_profiles))
         rules_menu = self.menuBar().addMenu("&Rules")
+        rules_menu.addAction(QAction("&Edit rules…", self, shortcut=QKeySequence("Ctrl+R"),
+                                     triggered=lambda: self.edit_rules()))
+        rules_menu.addSeparator()
         rules_menu.addAction(QAction("Use rules &file…", self, triggered=self.choose_rules))
         rules_menu.addAction(QAction("&Reload rules", self, shortcut=QKeySequence("F5"), triggered=self.reload_rules))
         rules_menu.addAction(QAction("Use &no rules file", self, triggered=self.clear_rules))
@@ -284,6 +298,138 @@ class MainWindow(QMainWindow):
     def reload_rules(self) -> None:
         self.rules = self._load_rules()
         self._start_audit()
+
+    def _scope_names(self):
+        """Library roots and (show folder, library root) pairs from the audited catalog."""
+        roots = [i.root for i in self.libraries]
+        shows = [(s.name, t.info.root) for t in self.trees.values() for s in t.shows
+                 if s.groups and s.groups[0].audit.group.how == "season"]
+        return roots, shows
+
+    def edit_rules(self, scope: str | None = None) -> None:
+        from continuity_ledger.gui.rules_dialog import RulesDialog
+        if scope is None and len(self.scope) >= 2 and self.scope[0] in self.trees and isinstance(self.scope[1], int):
+            show = self.trees[self.scope[0]].shows[self.scope[1]]
+            scope = f"show:{show.name}"
+        roots, shows = self._scope_names()
+        path = Path(self.rules.source) if self.rules.source else default_rules_path()
+        dialog = RulesDialog(self.rules, roots, shows, self, path=path, scope=scope)
+        dialog.applied.connect(self._rules_applied)
+        dialog.exec()
+
+    def _rules_applied(self, rules: RuleSet) -> None:
+        if rules.source and rules.source != self.rules_path:
+            self.rules_path = rules.source
+            self.settings["rules_file"] = rules.source
+            save_settings(self.settings)
+        self.rules = rules
+        self.preset = None
+        self.preset_box.blockSignals(True)
+        self.preset_box.setItemText(0, "from rules file" if rules.source else f"{rules.preset}")
+        self.preset_box.setCurrentIndex(0)
+        self.preset_box.blockSignals(False)
+        self._start_audit()
+
+    def _issue_menu(self, pos) -> None:
+        item = self.issues.itemAt(pos)
+        issue = item.data(0, Qt.UserRole) if item else None
+        if not isinstance(issue, Issue) or not issue.rule or issue.rule not in _checks():
+            return
+        tree = self.trees.get(self.scope[0]) if self.scope else None
+        label = _checks()[issue.rule].label
+        menu = QMenu(self)
+        scopes = []
+        if issue.show:
+            scopes.append((f"for {display_show(issue.show)}", f"show:{issue.show}"))
+        if tree is not None:
+            scopes.append((f"in {tree.info.name}", f"library:{tree.info.root}"))
+        scopes.append(("everywhere", "global"))
+        for verb, level in (("Don't report", "off"), ("Lower to low", "low"), ("Raise to high", "high")):
+            sub = menu.addMenu(f"{verb}: {label}")
+            for text, scope in scopes:
+                sub.addAction(text, lambda s=scope, lv=level: self._override(s, issue.rule, lv))
+        menu.addSeparator()
+        if issue.show:
+            menu.addAction(f"Edit rules for {display_show(issue.show)}…",
+                           lambda: self.edit_rules(f"show:{issue.show}"))
+        menu.addAction("Edit rules…", lambda: self.edit_rules("global"))
+        menu.exec(self.issues.viewport().mapToGlobal(pos))
+
+    def _override(self, scope: str, check: str, level: str) -> None:
+        from continuity_ledger.gui.rules_dialog import save_rules
+        rules = self.rules.with_override(scope, check, level)
+        path = Path(self.rules.source) if self.rules.source else default_rules_path()
+        try:
+            save_rules(rules, path)
+        except (RulesError, OSError) as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not save the rule.\n\n{exc}")
+            return
+        self.statusBar().showMessage(f"{check} set to {level} ({scope}) in {path}. Rules → Edit rules to change it.",
+                                     15000)
+        self._rules_applied(rules)
+
+    # ----- scanning ----------------------------------------------------------------------
+
+    def scan_profiles(self) -> None:
+        from continuity_ledger.gui.scan_dialog import ScanDialog
+        dialog = ScanDialog(self, catalog=str(self.view.path) if self.view else None)
+        dialog.scanned.connect(self._catalog_updated)
+        dialog.exec()
+
+    def _catalog_updated(self, path: str) -> None:
+        if self.view is not None and Path(path).resolve() == self.view.path.resolve():
+            self._reopen()
+
+    def _reopen(self) -> None:
+        """Read the catalog again after a scan, keeping the selection."""
+        scope = self.scope
+        if self.open_catalog(str(self.view.path), remember=False):
+            self.scope = scope
+
+    def _nav_menu(self, pos) -> None:
+        item = self.nav.itemAt(pos)
+        scope = tuple(item.data(0, Qt.UserRole)) if item else ()
+        if not scope or scope[0] not in self.trees or (len(scope) > 1 and scope[1] == "unreadable"):
+            return
+        tree = self.trees[scope[0]]
+        folder, name = tree.info.root, tree.info.name
+        if len(scope) >= 2:
+            show = tree.shows[scope[1]]
+            group = show.groups[scope[2]] if len(scope) == 3 else show.groups[0]
+            if group.audit.group.how != "season":
+                return
+            parts = group.audit.group.key.split("/")
+            folder = os.path.join(tree.info.root, *(parts if len(scope) == 3 else parts[:-1]))
+            name = group.title if len(scope) == 3 else show.title
+        menu = QMenu(self)
+        act = menu.addAction(f"Re-scan {name}", lambda: self.rescan(folder))
+        reachable = os.path.isdir(folder)
+        act.setEnabled(reachable and not self.scan_progress.running and self.view is not None)
+        if not reachable:
+            act.setText(f"Re-scan {name} (folder not reachable here)")
+        if len(scope) >= 2:
+            show = tree.shows[scope[1]]
+            menu.addAction(f"Edit rules for {show.title}…", lambda: self.edit_rules(f"show:{show.name}"))
+        menu.exec(self.nav.viewport().mapToGlobal(pos))
+
+    def rescan(self, folder: str) -> None:
+        """Re-scan one folder into the open catalog, with the settings of a profile that covers it."""
+        from continuity_ledger.application.scan_profiles import ScanProfile, ScanProfileError, load_scan_profiles
+        try:
+            profiles = load_scan_profiles()
+        except ScanProfileError:
+            profiles = {}
+        here = Path(self.view.path).resolve()
+        base = next((p for p in profiles.values()
+                     if p.catalog and Path(p.catalog).expanduser().resolve() == here
+                     and any(folder == f or folder.startswith(f.rstrip("/") + "/") for f in p.folders)), None)
+        profile = ScanProfile("re-scan", [folder], str(here)) if base is None else \
+            ScanProfile(**{**base.__dict__, "name": "re-scan", "folders": [folder], "catalog": str(here)})
+        self.scan_progress.start(profile)
+
+    def _rescan_finished(self, results) -> None:
+        if results is not None and self.view is not None:
+            self._reopen()
 
     def _preset_changed(self, index: int) -> None:
         self.preset = None if index == 0 else PRESETS[index - 1]
@@ -579,6 +725,11 @@ def apply_theme(app: QApplication, name: str) -> None:
         app.setStyle(QStyleFactory.create("Fusion"))
         app.setPalette(_palette(dark))
     set_theme("dark" if dark else "light")
+
+
+def _checks():
+    from continuity_ledger.application.rules import CHECKS
+    return CHECKS
 
 
 def _badge(item: QTreeWidgetItem, level: str | None, counts: dict[str, int]) -> None:
