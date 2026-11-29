@@ -28,7 +28,11 @@ def _parts(media: MediaFile) -> tuple[str, ...]:
     return PurePosixPath(media.relative_path.replace("\\", "/")).parent.parts
 
 
-def group_files(files: list[MediaFile], root_name: str, mode: str = "auto") -> list[MediaGroup]:
+def group_files(
+    files: list[MediaFile], root_name: str, mode: str = "auto", root_parent: str | None = None
+) -> list[MediaGroup]:
+    """Group files. ``root_parent`` is the name of the scan root's parent folder,
+    used when the scan root is itself a season folder."""
     groups: dict[str, MediaGroup] = {}
     leftovers: list[MediaFile] = []
 
@@ -54,6 +58,13 @@ def group_files(files: list[MediaFile], root_name: str, mode: str = "auto") -> l
                 if SEASON_PATTERN.match(folder[i]):
                     season_index = i
                     break
+        if season_index is None and mode == "auto" and SEASON_PATTERN.match(root_name):
+            # The scan root itself is a season folder, e.g. ".../Show (2015)/Season 01".
+            show = root_parent or root_name
+            key = "/".join([show, root_name, *folder])
+            for media in members:
+                add(key, show, root_name, "season", media)
+            continue
         if season_index is not None:
             show = folder[season_index - 1] if season_index > 0 else root_name
             key = "/".join(folder[: season_index + 1])

@@ -183,8 +183,10 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
 
 def audit_scan(scan: ScanResult, options: AuditOptions | None = None) -> AuditResult:
     options = options or AuditOptions()
-    root_name = scan.root.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or scan.root
-    groups = group_files(scan.readable, root_name, options.grouping)
+    parts = [p for p in scan.root.replace("\\", "/").split("/") if p]
+    root_name = parts[-1] if parts else scan.root
+    root_parent = parts[-2] if len(parts) > 1 else None
+    groups = group_files(scan.readable, root_name, options.grouping, root_parent)
     return AuditResult(
         root=scan.root,
         groups=[audit_group(g, options) for g in groups],

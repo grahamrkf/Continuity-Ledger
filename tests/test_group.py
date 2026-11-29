@@ -33,3 +33,12 @@ def test_root_mode():
     files = [media("a.mkv", [], "x"), media("b.mkv", [], "y/Season 01")]
     groups = group_files(files, "lib", "root")
     assert len(groups) == 1 and len(groups[0].files) == 2
+
+
+def test_scanning_a_season_folder_directly_keeps_show_and_season():
+    files = [media("e1.mkv", [], ""), media("e2.mkv", [], "")]
+    for f in files:
+        f.relative_path = f.relative_path.lstrip("/")
+    [group] = group_files(files, "Season 01", root_parent="Example Show (2015)")
+    assert (group.key, group.show, group.season, group.how) == (
+        "Example Show (2015)/Season 01", "Example Show (2015)", "Season 01", "season")

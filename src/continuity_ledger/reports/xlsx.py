@@ -63,6 +63,9 @@ def _legend(ws, result: AuditResult) -> None:
         ("Shaded cell", "this value differs from the group's baseline"),
         ("Tinted row", "this file has at least one difference"),
         ("—", "the track is missing from this file"),
+        ("Track layouts", "the audio and subtitle tracks of a file, in order. Files with the same track layout"
+                          " can still differ in video, codec or default track; those show in Files differing"
+                          " and on the Issues sheet"),
         ("Flags", "D default, F forced, C commentary, HI hearing impaired, VI visually impaired"),
         ("A1, A2 ... / S1, S2 ...", "audio and subtitle track groups of the row's own group,"
                                      " most common first; extra groups are counted in A More / S More"

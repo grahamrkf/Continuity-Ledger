@@ -247,10 +247,10 @@ def summary_table(result: AuditResult) -> Table:
         Column("how", "Grouped by", 11),
         Column("files", "Files", 7, "number"),
         Column("flagged", "Files differing", 15, "number"),
-        Column("layouts", "Layouts", 8, "number"),
+        Column("layouts", "Track layouts", 13, "number"),
         Column("baseline_source", "Baseline", 11),
-        Column("baseline", "Baseline layout", 60),
-        Column("others", "Other layouts (files)", 80),
+        Column("baseline", "Baseline track layout", 60),
+        Column("others", "Other track layouts (files)", 80),
     ])
     for audit in result.groups:
         flagged = len({d.file for d in audit.differences})
