@@ -1,7 +1,7 @@
 # Continuity Ledger — Technical Design Document
 
 **Status:** Draft  
-**Version:** 0.1
+**Version:** 0.2
 
 ## 1. Architectural approach
 
@@ -10,7 +10,8 @@ Use a Python application core that is independent of presentation and invocation
 ```text
                  ┌──────────────────────────┐
                  │     Application Core     │
-                 │ scan / compare / match   │
+                 │ scan / group / match     │
+                 │ audit / compare / report │
                  │ plan / validate / apply  │
                  └────────────┬─────────────┘
                               │
@@ -40,7 +41,8 @@ Do not make the core import GUI modules or depend on command-line output intende
 - **Local persistence:** SQLite, with a small migration mechanism.
 - **Media probing:** FFprobe as the primary structured probe; optional MediaInfo for supplemental fields.
 - **Container editing:** MKVToolNix (`mkvmerge`, `mkvextract`, `mkvpropedit` where applicable).
-- **Audio/video processing:** FFmpeg/FFprobe.
+- **Stream-copy operations and extraction outside Matroska:** FFmpeg (never used to re-encode).
+- **Reports:** openpyxl for XLSX; the standard library for CSV and JSON.
 - **Testing:** pytest; fixtures containing small, redistributable sample media or generated test assets.
 - **Packaging:** Python package plus platform-specific desktop packaging when mature.
 
@@ -59,8 +61,10 @@ src/continuity_ledger/
 │   └── capabilities.py
 ├── application/
 │   ├── scan.py
-│   ├── compare.py
+│   ├── group.py
 │   ├── match_tracks.py
+│   ├── audit.py
+│   ├── compare.py
 │   ├── plan_operations.py
 │   └── execute_operations.py
 ├── infrastructure/
@@ -70,6 +74,10 @@ src/continuity_ledger/
 │   ├── ffmpeg.py
 │   ├── filesystem.py
 │   └── database.py
+├── reports/
+│   ├── xlsx.py
+│   ├── csv.py
+│   └── json.py
 ├── cli/
 │   └── main.py
 ├── gui/
@@ -89,6 +97,10 @@ Initial entities:
 - **Stream:** source stream index, type, codec, language, title, dispositions, technical properties, raw metadata.
 - **TrackGroup:** comparison-level grouping of streams believed to serve the same role across files.
 - **TrackMatch:** mapping from a file's stream to a group, with confidence and rationale.
+- **MediaGroup:** a set of files audited together (a season, a folder, or a user-chosen comparison set), with how it was formed (automatic or manual).
+- **TrackLayout:** a file's normalized layout within its group: which track groups it has, in what order, with which languages, roles, channel layouts and default/forced flags.
+- **Baseline:** the layout a group is compared against, with its source (majority, reference file, or none when tied).
+- **Difference:** one fact about how a file differs from its group's baseline (kind, track group, baseline value, file value).
 - **ComparisonSession:** selected files, scan snapshots, groups, manual match corrections, filters, and UI state.
 - **OperationPlan:** ordered set of proposed changes, source snapshots, destination strategy, and required tools.
 - **OperationResult:** execution status, logs, output validation, backup details, and timestamps.
@@ -120,6 +132,56 @@ Use a staged matching strategy:
 
 Matching must be deterministic for identical inputs and versioned so future algorithm improvements can be explained. Do not treat stream index as identity. Do not use default/forced flags as primary identity features.
 
+Language normalization maps equivalent codes (for example `jpn`/`ja`, `fre`/`fra`/`fr`) to one value. `und`, a missing tag and unrecognized codes are kept as their own values and are matched like any other language; they are never guessed or reported as problems.
+
+## 6a. Grouping
+
+Automatic grouping uses the folder layout relative to the scan root:
+
+1. A folder matching a season pattern (`Season 01`, `Season 1`, `S01`, `Specials`) forms a group, labelled with its parent folder (the show) and the season.
+2. Files not under a season folder are grouped by their immediate parent folder.
+3. Files directly in the scan root form one group.
+
+Grouping rules are configurable (season patterns, folders to exclude, minimum file size). Users can override groups manually, and user-chosen comparison sets are groups too. Every group records how it was formed.
+
+Grouping never parses titles from filenames and never calls external services.
+
+## 6b. Consistency audit
+
+For each group:
+
+1. Match tracks across the group's files (section 6), producing track groups.
+2. Build each file's **TrackLayout**: the ordered list of track groups it contains, with language, role, channel layout and default/forced flags per track, plus key video properties (resolution, codec, HDR format, bit depth).
+3. Choose the **Baseline**:
+   - With a reference file set for the group, use its layout.
+   - Otherwise use the most common layout, if it covers clearly more files than the next most common (threshold configurable; default: strictly more than any other layout and at least 50% of the group).
+   - Otherwise record no baseline and report the distinct layouts with their file counts.
+4. Compare every file's layout with the baseline and emit **Difference** records: missing track group, extra track group, language differs, default/forced differs, order differs, channel layout differs, codec differs, video property differs, ambiguous match.
+5. Summarize per group: file count, distinct layouts and their counts, files with differences.
+
+The audit is descriptive. It contains no language preferences and never marks a value as wrong in isolation, only as different from the baseline. Results are deterministic for identical inputs.
+
+## 6c. Reports
+
+All reports are generated from the same audit result.
+
+**XLSX layout (openpyxl)**
+
+- **Files sheet:** one row per file for the whole scan. Leading columns: group, show, season, file name, relative path, container, duration, size, resolution, video codec, HDR, bit depth. Then, for each audio and subtitle track group in display order, short single-value columns: language, title, codec, channels (audio), flags (default/forced/commentary/HI as short symbols). A file without that track group leaves those cells empty.
+- **Issues sheet:** one row per Difference: group, file, kind, track group, baseline value, file value.
+- **Tracks sheet:** long format, one row per stream (file, type, index, language, title, codec, channels, flags, matched track group, match confidence). This holds files with very many subtitle tracks without widening the Files sheet.
+- **Summary sheet:** one row per group with its own column widths: file count, distinct layouts, files with differences, baseline source.
+
+Formatting rules: fixed column widths per column type, fixed row height, no wrapped text, frozen header row and first columns, auto-filter on every sheet. Long values are truncated in view only; the full value stays in the cell. Outlier cells get a fill colour and a text marker (for example `≠`) so the report does not depend on colour. Sheet names are fixed and short, so there is no per-show sheet and no 31-character truncation.
+
+Very wide track layouts (many subtitle track groups) are capped in the Files sheet at a configurable number of track groups per type; the rest are counted in a "more" column and fully listed in the Tracks sheet.
+
+**CSV:** the Files and Issues tables as two files.
+
+**JSON:** a versioned schema (`schema_version`) containing scan metadata, files, streams, track groups, groups, baselines and differences. It is independent of the internal database schema and is the interface for scripts and Ledgarr.
+
+Paths in reports are relative to the scan root by default; absolute paths are optional.
+
 ## 7. External tool adapters
 
 ### FFprobe
@@ -136,7 +198,7 @@ Use `mkvmerge -J` for Matroska identification and structured track information w
 
 ### FFmpeg
 
-Use FFmpeg for audio generation and any explicitly requested decode/encode processing. Prefer stream-copy for unaffected streams. Construct filter graphs and codec arguments from validated operation plans. Capture stderr for diagnostics, but redact secrets and avoid logging excessive media metadata.
+Use FFmpeg only for stream-copy operations and extraction where MKVToolNix does not apply. Continuity Ledger never passes encoder arguments: every stream is copied (`-c copy`). Build arguments from validated operation plans. Capture stderr for diagnostics, but redact secrets and avoid logging excessive media metadata.
 
 ## 8. Operation execution and transactional safety
 
@@ -157,7 +219,9 @@ Operations should be cancellable before commit. Once a commit begins, cancellati
 
 ## 9. Session storage
 
-SQLite stores session metadata, scan snapshots, manual matching decisions, operation plans/results, and preferences. Media files themselves are never copied into the database. Session files should remain usable when source files are temporarily offline, while clearly marking stale or unavailable paths.
+SQLite stores the probe cache, session metadata, scan snapshots, grouping overrides and reference files, manual matching decisions, operation plans/results, and preferences. Media files themselves are never copied into the database. Session files should remain usable when source files are temporarily offline, while clearly marking stale or unavailable paths.
+
+The probe cache is keyed by path, size and modification time, so re-auditing an unchanged library does not re-probe files. The database location is configurable and defaults to the user's data directory, never the scan root. The cache, sessions and reports describe the user's library and are treated as personal data.
 
 ## 10. Interfaces
 
@@ -166,6 +230,9 @@ SQLite stores session metadata, scan snapshots, manual matching decisions, opera
 Expose typed service methods, for example:
 
 - `scan_paths(paths, options) -> ScanResult`
+- `group_files(scan_id, rules) -> list[MediaGroup]`
+- `audit_groups(group_ids, options) -> AuditResult`
+- `write_report(audit_id, format, destination) -> ReportResult`
 - `compare_files(file_ids, options) -> ComparisonResult`
 - `update_track_match(session_id, correction) -> ComparisonResult`
 - `create_operation_plan(session_id, requested_changes) -> OperationPlan`
@@ -179,17 +246,20 @@ These are conceptual contracts; exact names and schemas can be finalized during 
 Provide commands such as:
 
 ```bash
-continuity-ledger scan /media/incoming --json
+continuity-ledger scan /media/anime                      # probe and cache, read-only
+continuity-ledger audit /media/anime --xlsx audit.xlsx    # group, compare, write report
+continuity-ledger audit "/media/anime/Example Show (2020)" --reference "S01E01" --json audit.json
 continuity-ledger compare file-a.mkv file-b.mkv --output comparison.json
-continuity-ledger report session-id --format csv
 continuity-ledger tools
 ```
 
-CLI editing should require an explicit output/overwrite strategy and should not bypass the same operation planner and validation used by the GUI.
+The scan and audit commands never write next to the media; reports go only where the user points them. CLI editing (a later milestone) should require explicit target files and tracks, an explicit output/overwrite strategy, and should not bypass the same operation planner and validation used by the GUI.
 
 ### Future Ledgarr integration
 
 Prefer direct use of the Python application/service layer when both applications run in a compatible environment. If process isolation, independent deployment, or versioning requires it, expose a local authenticated API or worker protocol. Do not make Ledgarr automate the GUI or parse human-readable CLI output.
+
+Division of responsibility: Continuity Ledger finds and describes inconsistencies; Ledgarr (later) adds language policies, Sonarr/Radarr context and replacement searches on top of Continuity Ledger's audit results. Continuity Ledger has no Arr-specific code.
 
 ## 11. Concurrency and performance
 
@@ -207,7 +277,7 @@ The application should detect required external binaries and their versions at s
 
 - FFprobe: required for baseline scanning.
 - MKVToolNix: recommended for comprehensive Matroska editing.
-- FFmpeg: recommended for processing and audio generation.
+- FFmpeg: optional, for stream-copy operations outside Matroska.
 - MediaInfo: optional enrichment.
 
 The GUI should remain useful for scanning/comparison when optional editing tools are absent, while clearly disabling unsupported operations. Provide installation guidance per platform. A later Windows/macOS package may bundle tools only after reviewing each dependency's redistribution terms and license obligations. Do not assume the MIT license of this repository changes third-party licenses.
@@ -224,20 +294,23 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 
 ## 14. Testing
 
-- Unit tests for language normalization, matching scores, and operation planning.
+- Unit tests for language normalization, matching scores, grouping rules, baseline selection (majority, reference file, ties), difference detection, and operation planning.
+- Report tests: XLSX column widths, row heights, no wrapping, sheet names, and outlier markers.
 - Integration tests against multiple FFprobe/MKVToolNix/FFmpeg versions.
 - Test files for missing metadata, unusual language tags, duplicate tracks, commentary, forced subtitles, and mixed codecs.
 - Failure injection for full disks, permission errors, interrupted subprocesses, and invalid output.
 - Verify that failed operations never destroy the original.
 - GUI tests for selection semantics and pending-operation review.
 - Golden JSON fixtures for stable probe parsing.
+- Test media is small and generated (for example with FFmpeg test sources) or redistributable. Fixtures, examples and sample reports use invented show and movie titles only, and no real library data, scan output or spreadsheets from a user's library are committed to the repository.
 
 ## 15. Open technical decisions
 
 - Minimum supported Python and Qt versions.
-- Initial platform support (Linux-first is recommended).
 - Whether MediaInfo is installed separately or included in selected packages.
 - Exact track matching algorithm and confidence thresholds.
+- Majority threshold for choosing a baseline, and how many track groups per type the Files sheet shows before folding the rest into the Tracks sheet.
+- Whether one-off differences within a group (for example a single episode with an extra commentary track) should be visually separated from missing tracks.
 - Whether the first release persists sessions in a global SQLite database or portable project/session files.
 - Which non-MKV containers receive editing support in the first release.
 - Whether Ledgarr imports the Python package directly or communicates with a worker service.

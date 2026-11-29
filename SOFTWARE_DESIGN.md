@@ -1,127 +1,157 @@
 # Continuity Ledger — Software Design Document
 
 **Status:** Draft  
-**Version:** 0.1  
+**Version:** 0.2  
 **License:** MIT
 
 ## 1. Purpose
 
-Continuity Ledger is a standalone desktop application for inspecting, comparing, and safely managing the tracks contained in video files. Its central workflow is to compare several versions of the same title and make informed decisions about their video, audio, and subtitle streams.
+Continuity Ledger is a standalone tool for inspecting and comparing the tracks contained in video files, and for making deliberate, safe changes to them.
 
-The application should be useful without a media server, database server, Docker installation, or other media-management ecosystem.
+It has two central workflows:
+
+1. **Consistency audit.** Scan a library, group files by show and season (or by folder), and make it easy to see which files differ from the rest of their group. A typical example: most episodes of a season have two audio tracks, but a few have only one.
+2. **File comparison.** Compare several files the user chooses, such as different versions of the same movie or episode, and align their tracks side by side.
+
+Continuity Ledger is useful without a media server, database server, Docker installation, or *Arr integration. Libraries built by automated tools such as Sonarr and Radarr are a primary use case, but Continuity Ledger never talks to those tools.
 
 ## 2. Product goals
 
-1. Make differences between multiple media files easy to understand.
-2. Match equivalent tracks across files without relying solely on codec or track order.
-3. Make track-level operations safer and less error-prone than manually invoking command-line tools.
-4. Support both interactive desktop use and automation through a CLI.
-5. Keep the analysis and operation engine reusable by other software, including Ledgarr.
-6. Avoid re-encoding video or audio unless the user explicitly requests a supported processing operation.
+1. Make differences between related media files easy to see at a glance.
+2. Match equivalent tracks across files without relying only on codec or track order.
+3. Stay neutral: describe what a file contains and how it differs from its group, without judging which language, codec or default track is "correct".
+4. Be read-only by default. Changes happen only when the user deliberately chooses a specific change for specific files.
+5. Make track-level edits safer than invoking command-line tools by hand.
+6. Support automation through a CLI, and keep the analysis engine reusable by other software, including Ledgarr.
+7. Never re-encode video or audio.
 
 ## 3. Target users and use cases
 
 ### Target users
 
-- Home-media collectors comparing releases, encodes, remuxes, and editions.
-- Users consolidating audio and subtitle tracks from multiple versions.
-- Users who want to standardize track names, languages, flags, and ordering.
-- Advanced users who want repeatable CLI reports or batch workflows.
+- Home-media administrators whose libraries are filled by automated download tools and who want to spot inconsistent grabs.
+- Collectors comparing releases, encodes, remuxes and editions.
+- Users who want to standardize track names, languages, flags and ordering, one deliberate change at a time.
+- Advanced users who want repeatable CLI reports.
 
 ### Primary use cases
 
+- Find the episodes of a season whose audio or subtitle tracks differ from the other episodes (for example, a single-audio episode in an otherwise dual-audio season).
+- See which track is default in each file, and spot files where that differs from the rest of the group.
 - Compare two or more files believed to represent the same movie or episode.
-- Identify a version with a missing language, commentary, forced subtitle, or preferred audio format.
 - Find duplicate or near-equivalent tracks.
-- Determine which file has the preferred video/audio/subtitle combination.
-- Extract a track from one file and add it to another.
-- Normalize track metadata and flags.
-- Produce a machine-readable or human-readable comparison report.
+- Produce a readable spreadsheet report and a machine-readable report of a library or folder.
+- Fix a specific file deliberately: change a language tag, title or flag, reorder, remove, extract or add a track.
 
 ## 4. Scope
 
 ### In scope
 
-- Folder and file selection, drag-and-drop, recursive scanning (opt-in).
-- File/container and stream metadata extraction.
-- Video, audio, subtitle, attachment, and chapter inventory where supported.
-- Cross-file track matching and comparison.
-- Manual correction of uncertain track matches.
-- Track metadata and flag editing.
-- Track extraction, addition, removal, and reordering where supported.
-- Safe remux-based editing that avoids re-encoding unaffected streams.
-- Optional generation of an additional audio track from an existing source-language track, subject to explicit policy and review.
-- Session save/restore, operation history, and report export.
-- CLI for scanning, comparison, and report generation.
+- Folder and file selection, with recursive scanning of a library root.
+- File/container and stream metadata extraction (video, audio, subtitles, attachments, chapters where supported).
+- Automatic grouping of files by show and season, or by folder, with manual correction.
+- Manual comparison sets chosen by the user.
+- Cross-file track matching and per-group outlier detection.
+- Spreadsheet (XLSX), CSV and JSON reports.
+- Track metadata and flag editing, and track extraction, addition, removal and reordering where supported, always as deliberate, reviewed operations.
+- Remux-based editing that never re-encodes streams.
+- Session save/restore and operation history.
+- CLI for scanning, auditing, comparing and reporting.
+- A desktop GUI over the same core, after the CLI and reports.
 
-### Out of scope for the initial product
+### Out of scope
 
-- Full media-library management and monitoring.
-- Sonarr, Radarr, Recyclarr, or media-server administration.
-- Subtitle text editing, translation, synchronization, or OCR.
-- General video editing or arbitrary video conversion.
+- Any re-encoding, including generating new audio tracks. (Audio-variant generation is a Ledgarr feature.)
+- Language preferences or policies, such as "English must be default". (Ledgarr feature.)
+- Searching for, downloading or re-grabbing replacement releases. Continuity Ledger reports the files; the user or Ledgarr acts on them.
+- Sonarr, Radarr, Recyclarr or media-server integration.
+- File renaming and metadata-provider lookups (TheTVDB, TMDB). Library tools already handle naming.
+- Subtitle text editing, translation, synchronization or OCR.
+- General video editing or conversion.
 - Automatic deletion of source files.
-- Unattended destructive batch editing by default.
-- Creating dubbed audio or translating speech into another language.
+- Unattended or library-wide batch editing.
 
 ## 5. Core user experience
 
-### 5.1 Project/session workflow
+### 5.1 Audit workflow (CLI first)
 
-1. User opens a folder or selects files.
-2. Application scans files and extracts metadata.
-3. User selects which files belong in a comparison set.
-4. Application groups and aligns likely equivalent tracks.
-5. Comparison view displays common properties and differences.
-6. User optionally corrects track matches.
-7. User selects tracks or files and queues operations.
-8. Review screen presents source, destination, operation, expected changes, warnings, and backup/output strategy.
-9. User confirms execution.
-10. Application validates outputs and records results.
+1. User points Continuity Ledger at a library root, or at one show or season.
+2. The scan probes every video file. Media is only read.
+3. Files are grouped by show and season using the folder layout, for example `Show Name (Year)/Season 01/`. Files outside a season folder are grouped by their parent folder. Movies are grouped by library folder, where per-group outliers are less meaningful and the report is mainly an inventory.
+4. For each group, Continuity Ledger aligns tracks, works out the most common track layout, and marks files that differ from it.
+5. The user opens the spreadsheet report, or the GUI later, and sees the outliers highlighted.
+6. Optionally, the user picks a specific file and queues a deliberate change (section 5.5).
 
-### 5.2 Comparison view
+### 5.2 Comparison workflow
+
+1. User selects specific files.
+2. Tracks are aligned and differences shown, exactly as in a group, without needing a folder structure.
+
+### 5.3 How outliers are determined
+
+Continuity Ledger is descriptive, not prescriptive. For each group it determines a **baseline** and reports how each file differs from it.
+
+- **Majority (default):** the most common track layout in the group is the baseline.
+- **Reference file:** the user names one file whose layout is the baseline for its group. This handles groups where the majority is not what the user wants to compare against.
+- **Ties and small groups:** when no layout is clearly most common, Continuity Ledger reports the layouts it found side by side instead of naming one as the baseline.
+
+A difference is a fact ("this file has 1 audio track; most files in this season have 2"), never a judgement about which is correct.
+
+Differences reported include:
+
+- Missing or extra audio/subtitle tracks compared with the baseline.
+- Different track language, including `und` (undetermined), which is treated exactly like any other language value.
+- Different default or forced track.
+- Different track order.
+- Different channel layout or codec within an otherwise equivalent track.
+- Different video resolution, codec, HDR format or bit depth.
+- Tracks with ambiguous identity that could not be matched confidently.
+
+Continuity Ledger does not warn about a language being untagged, and does not suggest retagging. Some media legitimately has no spoken language.
+
+### 5.4 Comparison view and report layout
 
 - One row per file.
-- General columns include filename, container, duration, video properties, and file size.
-- Audio and subtitle tracks are represented in aligned track groups/columns.
-- Equivalent tracks should align even when their codecs differ.
-- Missing tracks remain visibly empty.
-- Codec, channel count/layout, language, title, disposition flags, and relevant technical properties are available.
-- Default/forced flags are properties, not track identity.
-- Commentary and accessibility tracks should be distinguishable by role.
-- Ambiguous matches are marked as uncertain and can be manually corrected.
-- Users can select a row (file), column/group (property or corresponding track), or cell (specific track). Batch actions must clearly state which actual tracks will be affected.
+- General columns: show, season, file name, container, duration, size, video properties.
+- Audio and subtitle tracks are shown in aligned track groups: equivalent tracks share columns even when codecs differ, and a missing track leaves its cells empty.
+- Each track group is split into short single-value columns (for example language, codec, channels, flags), so every cell holds one value and can be sorted and filtered.
+- Default and forced status are shown as flags on the track. They are properties, not identity.
+- Commentary and accessibility tracks are distinguished by role.
+- Outlier cells are marked with both shading and a text symbol, so the report does not rely on colour alone.
+- Rows have fixed height and columns fixed widths. Text never wraps; long values are truncated in view, with the full value available elsewhere (detail sheet, tooltip or cell note).
 
-Example compact track label: `English (EN) ★ 2ch AAC`, with accessible text for icons and flags.
+Example compact track label in the GUI: `English (EN) ★ 2ch AAC`, with accessible text for icons and flags.
 
-### 5.3 Track details
+### 5.5 Editing workflow
 
-A track detail panel should expose raw and normalized metadata, including stream index, codec, language tag, title, channel layout, sample rate, bitrate when known, default/forced flags, commentary/accessibility dispositions, and source tool output where useful.
+Editing is secondary to auditing and is always deliberate:
 
-### 5.4 Editing workflow
-
-Changes are queued rather than applied immediately. The review screen must show the before/after state and any limitations. The user can choose an output strategy:
-
-- Write to a new file beside the source.
-- Write to a selected output folder.
-- Replace the source only after successful output validation, with backup/rollback safeguards.
+- The user selects specific files and tracks and chooses a change. Nothing is applied library-wide by default.
+- Batch actions on a track group must list the exact files and tracks they affect before anything is queued.
+- Changes are queued, never applied as the user edits a field.
+- The review screen shows the before/after state, the processing method (metadata-only edit or remux) and any limitations.
+- The user chooses an output strategy:
+  - Write to a selected output folder (the default; required when the library is mounted read-only).
+  - Write to a new file beside the source.
+  - Replace the source only after successful output validation, with backup safeguards.
+- For an output folder, the user chooses whether to write changed files only or all files in the set.
 
 ## 6. Track matching principles
 
-Track matching is a best-effort classification problem, not an assumption that track index N in one file equals track index N in another.
+Track matching is a best-effort classification, not an assumption that track N in one file equals track N in another.
 
-Candidate signals include:
+Candidate signals:
 
-- Stream type (audio/subtitle/video).
-- Language, including normalized language codes.
-- Track title and role (commentary, descriptive audio, SDH/HI, forced).
-- Channel count/layout for audio.
-- Codec and technical properties as supporting evidence.
+- Stream type (audio, subtitle, video).
+- Language, including normalized language codes; `und` is a language value like any other.
+- Track title and role (commentary, descriptive audio, SDH/HI, forced, signs/songs).
+- Channel count and layout for audio.
+- Codec and technical properties as supporting evidence only.
 - Duration and other stream characteristics.
 
-Codec differences must not automatically prevent otherwise equivalent tracks from aligning. Default and forced flags should not define track identity. Matching should provide confidence levels and explain why a match was made. Users must be able to override a match.
+Codec differences must not prevent otherwise equivalent tracks from aligning. Default and forced flags never define track identity. Matching gives a confidence level and the reason for each match, and the user can override a match.
 
-## 7. Supported operations
+## 7. Supported editing operations
 
 - Set language.
 - Set track title/name.
@@ -129,62 +159,68 @@ Codec differences must not automatically prevent otherwise equivalent tracks fro
 - Set commentary and hearing-impaired/visual-impaired dispositions where supported.
 - Reorder tracks.
 - Extract tracks.
-- Add tracks from another file or extracted source.
+- Add tracks from another file or an extracted source.
 - Remove tracks.
-- Generate an additional audio track from an existing track using a configured downmix/encode profile.
 
-The application must distinguish metadata-only changes, remux operations, and operations requiring decoding/re-encoding. Existing streams should be preserved unless the user explicitly selects otherwise.
+Every operation is either metadata-only or a stream-copy remux. No operation decodes or re-encodes a stream.
 
-## 8. Audio-generation policies
+## 8. Safety, privacy and data integrity
 
-A future policy feature may identify files missing a preferred audio variant. Example: when an English 5.1 track exists but English stereo AAC does not, generate an additional English 2.0 AAC track.
-
-Policies may specify source language, source channel eligibility, target codec, target channel layout, bitrate, default disposition, track title, and whether approval is required. The generated track must be additive by default. Never infer that a track in one language can satisfy another language's requirement. Skip generation when an equivalent target track already exists.
-
-Audio generation is an optional processing feature, not a general transcoding system. Preserve original audio and video streams wherever possible.
-
-## 9. Safety and data integrity
-
-- Scanning and comparison are read-only.
-- No operation occurs merely because a user edits a field in the UI.
-- Every operation is represented in a pending queue and reviewed before execution.
-- Revalidate source file identity and track mapping immediately before applying changes.
-- Process to a temporary output; validate the output before commit.
+- Scanning, auditing and comparison never modify media.
+- No operation happens because a user edits a field in the UI.
+- Every operation is in a pending queue and reviewed before execution.
+- Revalidate source file identity and track mapping right before applying changes.
+- Process to a temporary output and validate it before commit.
 - Preserve the original on failure.
-- Provide backup or output-to-new-file options.
-- Record operation parameters, tool versions, timestamps, input/output paths, and results.
+- Record operation parameters, tool versions, timestamps, input/output paths and results.
 - Detect insufficient disk space and destination collisions before starting.
 - Never silently overwrite an existing destination.
 - Warn when a format cannot preserve a requested property.
-- Do not promise lossless operation when a selected action requires re-encoding.
+- Reports, sessions and logs describe the user's library and are personal data. They are written only to locations the user chooses, never uploaded, and must not be committed to the project repository. Examples, tests and fixtures use invented titles only.
 
-## 10. File-format strategy
+## 9. File-format strategy
 
-MKV/Matroska is the primary target for comprehensive track manipulation because MKVToolNix supports a broad range of track-level operations. Other containers should be inspected where FFprobe supports them, but editing capability must be determined per operation and format. The UI should show capability limitations rather than pretending every container is equally editable.
+MKV/Matroska is the primary target for track editing because MKVToolNix supports a broad range of track-level operations. Other containers are inspected where FFprobe supports them, and editing capability is determined per operation and format. Files that can be inspected but not safely edited stay in the report and are marked read-only.
+
+## 10. Reports
+
+- **XLSX:** one sheet per library scan with show and season columns (not one sheet per show), a frozen header row and filters; an **Issues** sheet with one row per difference (file, group, what differs, baseline value, file value); a long-format **Tracks** sheet with one row per track, so files with many subtitle tracks do not widen the main sheet; and a **Summary** sheet per group with its own column layout.
+- **CSV:** the main table and the issues list.
+- **JSON:** a stable, versioned schema with files, streams, groups, baselines and differences, intended for scripts and for Ledgarr.
 
 ## 11. CLI requirements
 
-The CLI should expose stable, documented commands for:
+The CLI exposes stable, documented commands for:
 
-- Scanning files/folders.
+- Scanning files and folders.
+- Auditing groups for consistency.
 - Comparing an explicit set of files.
-- Exporting JSON/CSV reports.
-- Inspecting available tool capabilities.
-- Optionally validating a proposed operation plan.
+- Exporting XLSX, CSV and JSON reports.
+- Inspecting installed tools and capabilities.
+- Validating a proposed operation plan.
 
-Destructive editing commands should require explicit arguments and confirmation controls (for example, an explicit output path or `--yes` flag). The CLI should return meaningful exit codes and machine-readable output options.
+Editing commands require explicit arguments (target files, tracks and an output path) and a confirmation step or `--yes` flag. The CLI returns meaningful exit codes and offers machine-readable output.
 
 ## 12. Non-functional requirements
 
-- Responsive UI while scans and operations run in background workers.
-- Cancellation for scans and long-running operations where safe.
-- Clear progress and error reporting.
+- Linux first. Other desktop platforms can follow; avoid Linux-only assumptions in the core.
+- Works headless (CLI and reports) as well as on a desktop (GUI).
+- Scans of large libraries (thousands of files) are practical: probe results are cached and unchanged files are not re-probed.
+- Path mapping: the same library may be mounted at different paths in different environments; reports can show paths relative to the scan root.
+- Responsive UI while scans and operations run in background workers; cancellation where safe.
+- Clear progress and error reporting; one unreadable file never stops a scan.
 - Deterministic, testable comparison logic.
-- No network connection required for core functionality.
-- Support current mainstream Linux desktop environments initially; other desktop platforms can follow.
+- No network connection required.
 - Accessible labels for icons and status indicators.
-- Logs should avoid exposing unnecessary sensitive path or metadata details in shared diagnostics.
 
 ## 13. Success criteria
 
-The initial release is successful when a user can select multiple MKV files, obtain reliable metadata, compare and manually correct track alignment, queue supported track edits, review the exact changes, execute them without damaging the originals on failure, and export a comparison report.
+The first release (CLI) is successful when a user can scan a library root, get a spreadsheet that shows each season's track layouts with outliers clearly marked and easy to read, and get the same results as JSON and CSV, without any media being modified.
+
+A later release adds the GUI and deliberate track edits: select specific files, queue supported edits, review the exact changes, execute them without damaging originals on failure, and record the result.
+
+## 14. Release plan
+
+1. **Audit CLI:** scanning, probe cache, grouping, track matching, baselines and differences, XLSX/CSV/JSON reports.
+2. **Editing core:** operation plans, review output, metadata-only edits through MKVToolNix, then remux-based edits, all from the CLI.
+3. **Desktop GUI:** comparison table, file and track details, match correction, edit queue and review screen over the same core.

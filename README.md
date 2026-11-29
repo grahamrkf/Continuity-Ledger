@@ -1,25 +1,34 @@
 # Continuity Ledger
 
-**A focused desktop tool for comparing video files and managing their tracks.**
+**A focused tool for spotting inconsistencies between video files and managing their tracks.**
 
-Continuity Ledger helps users understand what differs between multiple versions of a movie or episode: video streams, audio languages and formats, subtitle tracks, flags, metadata, and container details. It is designed for direct, folder-based use without requiring Jellyfin, Plex, Emby, Sonarr, Radarr, Docker, or a remote service.
+Continuity Ledger scans a media library, groups episodes by show and season, and shows at a glance which files differ from the rest of their group: a single-audio episode in a dual-audio season, a different default track, a missing subtitle, a different resolution. It also compares any set of files you choose, such as several versions of one movie.
+
+It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Radarr, Docker, or a remote service.
 
 ## Highlights
 
-- Open folders, individual files, or drag and drop multiple video files.
-- Extract detailed stream and container metadata using FFprobe, with optional MediaInfo enrichment.
-- Compare files in a table, aligning equivalent audio and subtitle tracks even when codecs differ.
-- Identify missing tracks, differing languages, channel layouts, codecs, flags, and other properties.
-- Edit track language/name/default/forced/commentary/hearing-impaired flags and ordering where the container and tools support it.
-- Add, extract, or remove tracks; optionally generate an additional compatible audio track through a separately reviewed processing workflow.
-- Review pending operations before execution, preserve originals until validation succeeds, and keep an operation history.
-- Save comparison sessions and export reports.
-- Offer a CLI for scripted scans, comparisons, and reports.
+- Scan a library root, a show, or a season. Scanning is read-only.
+- Automatic grouping by show and season from the folder layout, with manual overrides and user-chosen comparison sets.
+- Equivalent audio and subtitle tracks are aligned across files even when codecs differ; missing tracks leave visible gaps.
+- Neutral consistency audit: each group is compared against its most common track layout, or a reference file you pick. Differences are reported as facts, not judged against language preferences.
+- Easy-to-read reports: fixed-width XLSX with one value per cell, an Issues sheet listing every difference, plus CSV and JSON.
+- Deliberate track edits (language, title, default/forced/commentary/hearing-impaired flags, order, add, extract, remove) where the container and tools support them. Nothing is re-encoded.
+- Every edit is reviewed before execution, written to a temporary output, validated, and recorded.
+- CLI first; a desktop GUI follows on the same core.
 
 ## What it is not
 
-Continuity Ledger is not a media-server replacement, library manager, transcoding farm, subtitle editor, or general-purpose video converter. It does not need a media server or *Arr integration to perform its core job.
+Continuity Ledger is not a media-server replacement, library manager, downloader, transcoder, subtitle editor, or renamer. It does not set language policies or search for replacement releases; those belong to [Ledgarr](https://github.com/grahamrkf/ledgarr), which is planned to build on Continuity Ledger's engine.
+
+## Privacy
+
+Scan results and reports describe your library. Continuity Ledger writes them only where you choose and never uploads them. Do not commit reports or scans of real libraries to this repository; tests and examples use invented titles.
 
 ## Proposed stack
 
-Python core, PySide6 desktop GUI, Typer CLI, SQLite session store, FFprobe, MKVToolNix, and FFmpeg. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+Python core, Typer CLI, openpyxl reports, SQLite probe cache and sessions, FFprobe, MKVToolNix, optional MediaInfo and FFmpeg (stream copy only), and a PySide6 desktop GUI later. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+
+## Status
+
+Design stage. Linux is the first supported platform.

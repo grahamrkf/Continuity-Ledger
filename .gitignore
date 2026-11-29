@@ -34,3 +34,12 @@ Thumbs.db
 *.log
 .env
 
+
+# Reports and scan output describe a real media library and are personal data.
+# Never commit them. Dummy sample reports, if ever needed, go in tests/fixtures/.
+*.xlsx
+*.xls
+*.csv
+reports/
+scans/
+!tests/fixtures/**
