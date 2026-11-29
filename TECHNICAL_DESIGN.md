@@ -167,7 +167,7 @@ All reports are generated from the same audit result.
 
 **XLSX layout (openpyxl)**
 
-- **Files sheet:** one row per file for the whole scan. Leading columns: group, show, season, file name, relative path, container, duration, size, resolution, video codec, HDR, bit depth. Then, for each audio and subtitle track group in display order, short single-value columns: language, title, codec, channels (audio), flags (default/forced/commentary/HI as short symbols). A file without that track group leaves those cells empty.
+- **Files sheet (concise, for reading):** one row per file. Frozen columns: Status and a short Episode name (the file name minus the text every file in the group shares at the start and the bracketed release tags they share at the end; for season groups a redundant absolute number after `SxxEyy` is dropped). Then one Video cell (`1080p · hevc 10-bit · SDR`), one cell per audio track group (`jpn · aac · 2.0 · default`) and per subtitle track group (`eng · signs · ass`), length, size, and at the end show, season, full file name and relative path. A file without a track group shows a grey `—`. Groups are banded alternately. The XLSX is the human view; the JSON and CSV keep one value per field for processing.
 - **Issues sheet:** one row per Difference: group, file, kind, track group, baseline value, file value.
 - **Tracks sheet:** long format, one row per stream (file, type, index, language, title, codec, channels, flags, matched track group, match confidence). This holds files with very many subtitle tracks without widening the Files sheet.
 - **Summary sheet:** one row per group with its own column widths: file count, distinct layouts, files with differences, baseline source.

@@ -65,8 +65,10 @@ Reports are refused if they would be written inside the scanned folder, so libra
 
 ### Reading the report
 
-- **Summary:** one row per group (season or folder) with the baseline layout and any other layouts found, with file counts.
-- **Files:** one row per file. `A1`, `A2`… and `S1`, `S2`… are the audio and subtitle track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Shaded cells differ from the season's baseline; the Status column says `ok`, `≠ n` (n differences) or `no baseline`.
+- **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
+
+The spreadsheet is meant for reading. The JSON report has every detail, untruncated, for other tools (and later Ledgarr); the CSV files keep one value per column.
+- **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline; the Status column says `ok`, `≠ n` (n differences) or `no baseline`. Seasons are banded alternately.
 - **Issues:** one row per difference: missing or extra track, different default, different order, codec, channels or video property.
 - **Tracks:** every track of every file, including files with dozens of subtitle tracks.
 - **Legend:** what the symbols mean.

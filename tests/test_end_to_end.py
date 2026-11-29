@@ -19,11 +19,15 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
     assert wb.sheetnames == ["Summary", "Files", "Issues", "Tracks", "Legend"]
     files = wb["Files"]
     header = [c.value for c in files[1]]
-    rows = {r[header.index("File")]: dict(zip(header, r)) for r in files.iter_rows(min_row=2, values_only=True)}
-    assert rows["Example Show - S01E03.mkv"]["A2 Lang"] == "—"
-    assert rows["Example Show - S01E03.mkv"]["Status"] == "≠ 1"
-    assert rows["Example Show - S01E01.mkv"]["Status"] == "ok"
-    assert rows["Example Show - S01E04.mkv"]["A2 Flags"] == "D"
+    rows = {r[header.index("Episode")]: dict(zip(header, r)) for r in files.iter_rows(min_row=2, values_only=True)}
+    assert set(rows) == {"S01E01", "S01E02", "S01E03", "S01E04", "S01E05"}
+    assert rows["S01E03"]["Audio 2"] == "—"
+    assert rows["S01E03"]["Status"] == "≠ 1"
+    assert rows["S01E01"]["Status"] == "ok"
+    assert rows["S01E01"]["Audio 1"] == "jpn · mp2 · 2.0 · default"
+    assert rows["S01E04"]["Audio 2"] == "≠ eng · mp2 · 2.0 · default"
+    assert rows["S01E01"]["Subtitle 1"] == "eng · signs · subrip"
+    assert files.freeze_panes == "C2"
     # Fixed layout: no wrapped cells, fixed row height.
     for row in files.iter_rows(min_row=2):
         assert all(not c.alignment.wrap_text for c in row)

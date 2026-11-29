@@ -114,7 +114,7 @@ Continuity Ledger does not warn about a language being untagged, and does not su
 - One row per file.
 - General columns: show, season, file name, container, duration, size, video properties.
 - Audio and subtitle tracks are shown in aligned track groups: equivalent tracks share columns even when codecs differ, and a missing track leaves its cells empty.
-- Each track group is split into short single-value columns (for example language, codec, channels, flags), so every cell holds one value and can be sorted and filtered.
+- In the spreadsheet, each track is one compact cell (for example `jpn · aac · 2.0 · default`) and episode names are shortened by removing text shared by the whole season, so the sheet reads at a glance. The JSON and CSV reports keep every property as its own field for other tools.
 - Default and forced status are shown as flags on the track. They are properties, not identity.
 - Commentary and accessibility tracks are distinguished by role.
 - Outlier cells are marked with both shading and a text symbol, so the report does not rely on colour alone.

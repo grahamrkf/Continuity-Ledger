@@ -7,6 +7,8 @@ that slot's cells empty.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from continuity_ledger.domain.models import AuditResult, GroupAudit, MediaFile, Stream
@@ -247,6 +249,7 @@ def summary_table(result: AuditResult) -> Table:
         Column("how", "Grouped by", 11),
         Column("files", "Files", 7, "number"),
         Column("flagged", "Files differing", 15, "number"),
+        Column("what", "What differs (files)", 40),
         Column("layouts", "Track layouts", 13, "number"),
         Column("baseline_source", "Baseline", 11),
         Column("baseline", "Baseline track layout", 60),
@@ -255,8 +258,12 @@ def summary_table(result: AuditResult) -> Table:
     for audit in result.groups:
         flagged = len({d.file for d in audit.differences})
         others = [f"{text} ({count})" for text, count in audit.layouts.items() if text != audit.baseline_layout]
+        per_subject = Counter()
+        for subject in {(d.file, d.subject) for d in audit.differences}:
+            per_subject[subject[1]] += 1
+        what = ", ".join(f"{subj} ({n})" for subj, n in per_subject.most_common())
         table.rows.append([
-            audit.group.key, audit.group.how, len(audit.group.files), flagged, len(audit.layouts),
+            audit.group.key, audit.group.how, len(audit.group.files), flagged, what, len(audit.layouts),
             audit.baseline_source, audit.baseline_layout or "", "; ".join(others),
         ])
         if flagged:
@@ -268,4 +275,180 @@ def unreadable_table(result: AuditResult) -> Table:
     table = Table([Column("path", "Relative path", 80), Column("error", "Error", 60)])
     for media in result.unreadable:
         table.rows.append([media.relative_path, media.probe_error or ""])
+    return table
+
+
+# ---------------------------------------------------------------------------
+# Concise overview for the XLSX "Files" sheet: one cell per track and short
+# episode names. The CSV and JSON reports keep the detailed form.
+
+_SEPARATORS = " -._([{"
+
+
+def _strip_extension(name: str) -> str:
+    stem, dot, ext = name.rpartition(".")
+    return stem if dot and 1 <= len(ext) <= 5 else name
+
+
+def short_names(names: list[str]) -> list[str]:
+    """Drop the text every name in a group shares at the start (the show name)
+    and the bracketed release tags they share at the end."""
+    stems = [_strip_extension(n) for n in names]
+    if len(stems) < 2:
+        return stems
+    prefix = stems[0]
+    for s in stems[1:]:
+        while not s.startswith(prefix):
+            prefix = prefix[:-1]
+    cut = max((prefix.rfind(c) for c in _SEPARATORS), default=-1) + 1 if prefix else 0
+    suffix = stems[0]
+    for s in stems[1:]:
+        while not s.endswith(suffix):
+            suffix = suffix[1:]
+    bracket = suffix.find("[")
+    tail = len(suffix) - bracket if bracket >= 0 else 0
+    out = []
+    for s in stems:
+        core = s[cut: len(s) - tail if tail else len(s)].strip(" -._")
+        out.append(core or s)
+    return out
+
+
+_LAYOUTS = {"mono": "1.0", "stereo": "2.0", "quad": "4.0"}
+
+
+def channel_text(stream: Stream) -> str:
+    layout = (stream.channel_layout or "").lower()
+    if layout:
+        if layout in _LAYOUTS:
+            return _LAYOUTS[layout]
+        base = layout.split("(", 1)[0]
+        if base and base[0].isdigit():
+            return base
+        return layout
+    return f"{stream.channels}ch" if stream.channels else ""
+
+
+def track_text(stream: Stream) -> str:
+    parts = [stream.language]
+    if stream.role != "main":
+        parts.append(stream.role)
+    if stream.codec:
+        parts.append(stream.codec)
+    if stream.type == "audio":
+        ch = channel_text(stream)
+        if ch:
+            parts.append(ch)
+    if stream.default:
+        parts.append("default")
+    if stream.forced and stream.role != "forced":
+        parts.append("forced")
+    if stream.hearing_impaired and stream.role != "sdh":
+        parts.append("HI")
+    return " · ".join(parts)
+
+
+@dataclass
+class Overview(Table):
+    group_of_row: list[int] = field(default_factory=list)  # group number per row, for banding
+    status_col: str = "status"
+
+
+_ABSOLUTE = re.compile(r"^((?:S\d+)?E\d+(?:-?E\d+)*) - \d{1,4} - ", re.IGNORECASE)
+
+
+def _resolution_label(video: Stream) -> str:
+    if not (video.width and video.height):
+        return ""
+    standard = {(3840, 2160): "2160p", (1920, 1080): "1080p", (1280, 720): "720p",
+                (720, 480): "480p", (720, 576): "576p"}
+    return standard.get((video.width, video.height), f"{video.width}x{video.height}")
+
+
+def video_text(media: MediaFile) -> str:
+    video = media.video
+    if video is None:
+        return "no video"
+    codec = video.codec or ""
+    if video.bit_depth and video.bit_depth != 8:
+        codec = f"{codec} {video.bit_depth}-bit"
+    return " · ".join(x for x in (_resolution_label(video), codec, video.hdr or "") if x)
+
+
+def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4) -> Overview:
+    # Only as many track columns as the report needs, up to the limits.
+    audio_slots = max(1, min(audio_slots, max((len(a.track_groups["audio"]) for a in result.groups), default=0)))
+    sub_slots = max(1, min(sub_slots, max((len(a.track_groups["subtitle"]) for a in result.groups), default=0)))
+    columns = [
+        Column("status", "Status", 7),
+        Column("episode", "Episode", 34),
+        Column("video", "Video", 24),
+    ]
+    columns += [Column(f"a{n}", f"Audio {n}", 24) for n in range(1, audio_slots + 1)]
+    columns.append(Column("a_more", "+A", 4, "number"))
+    columns += [Column(f"s{n}", f"Subtitle {n}", 22) for n in range(1, sub_slots + 1)]
+    columns.append(Column("s_more", "+S", 4, "number"))
+    columns += [
+        Column("duration", "Length", 8),
+        Column("size_mb", "Size MB", 9, "number"),
+        Column("show", "Show", 30),
+        Column("season", "Season", 10),
+        Column("file", "File name", 60),
+        Column("path", "Relative path", 60),
+    ]
+    table = Overview(columns)
+    keys = [c.key for c in columns]
+
+    for group_no, audit in enumerate(result.groups):
+        names = short_names([m.name for m in audit.group.files])
+        if audit.group.how == "season":
+            names = [_ABSOLUTE.sub(r"\1 - ", n) for n in names]
+        for media, short in zip(audit.group.files, names):
+            diffs = audit.differences_for(media.relative_path)
+            subjects = {d.subject for d in diffs}
+            assigned = audit.assignments[media.relative_path]
+            row: dict[str, object] = {
+                "status": _status(audit, len(diffs)),
+                "episode": short,
+                "video": video_text(media),
+                "duration": _duration(media.duration),
+                "size_mb": _mb(media.size),
+                "show": audit.group.show,
+                "season": audit.group.season,
+                "file": media.name,
+                "path": media.relative_path,
+            }
+            marks: set[str] = set()
+            if any(x.startswith("video ") for x in subjects):
+                marks.add("video")
+                # Show the exact size when the resolution is what differs.
+                if "video resolution" in subjects and media.video:
+                    v = media.video
+                    row["video"] = str(row["video"]).replace(_resolution_label(v), f"{v.width}x{v.height}", 1)
+            for kind, prefix, slots in (("audio", "a", audio_slots), ("subtitle", "s", sub_slots)):
+                groups = audit.track_groups[kind]
+                for n, tg in enumerate(groups[:slots], 1):
+                    key = f"{prefix}{n}"
+                    stream = assigned.get(tg.id)
+                    row[key] = track_text(stream) if stream else MISSING
+                    touched = (
+                        f"{kind} {tg.label}" in subjects
+                        or f"{kind} {tg.label} codec" in subjects
+                        or f"{kind} {tg.label} channels" in subjects
+                        or f"{kind} order" in subjects
+                        or (stream is not None and f"{kind} default" in subjects
+                            and stream.default != _baseline_default(audit, tg.label, kind))
+                    )
+                    if touched:
+                        marks.add(key)
+                row[f"{prefix}_more"] = max(0, len(groups) - slots) or ""
+            for key in marks:
+                if row[key] not in (MISSING, ""):
+                    row[key] = f"≠ {row[key]}"
+            index = len(table.rows)
+            table.rows.append([row.get(k, "") for k in keys])
+            table.marked.update((index, k) for k in marks)
+            table.group_of_row.append(group_no)
+            if diffs:
+                table.flagged_rows.add(index)
     return table

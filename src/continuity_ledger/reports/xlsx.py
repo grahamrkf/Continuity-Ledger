@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from continuity_ledger.domain.models import AuditResult
@@ -17,8 +17,17 @@ HEADER_FILL = PatternFill("solid", fgColor="263B53")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 DIFF_FILL = PatternFill("solid", fgColor="F8D7A8")  # cell differs from the group baseline
 ROW_FILL = PatternFill("solid", fgColor="FDF1E0")  # file has at least one difference
+BAND_FILL = PatternFill("solid", fgColor="F2F5F8")  # every other group, to separate seasons
+STATUS_DIFF_FILL = PatternFill("solid", fgColor="E8A33D")
 NO_WRAP = Alignment(wrap_text=False, vertical="center", shrink_to_fit=False)
+RIGHT = Alignment(wrap_text=False, vertical="center", horizontal="right")
+CENTER = Alignment(wrap_text=False, vertical="center", horizontal="center")
 HEADER_ALIGN = Alignment(wrap_text=False, vertical="center")
+THIN = Side(style="thin", color="D5DBE1")
+GRID = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+MISSING_FONT = Font(color="9AA3AD")
+OK_FONT = Font(color="2E7D32")
+DIFF_FONT = Font(bold=True, color="1F1F1F")
 
 
 def _write_sheet(ws, table: Table, freeze: str = "A2") -> None:
@@ -49,6 +58,50 @@ def _write_sheet(ws, table: Table, freeze: str = "A2") -> None:
         ws.auto_filter.ref = f"A1:{get_column_letter(len(table.columns))}{len(table.rows) + 1}"
 
 
+def _write_overview(ws, table: tables.Overview) -> None:
+    """Files sheet: one cell per track, banded by group, outliers shaded and marked."""
+    ws.append([c.header for c in table.columns])
+    for row in table.rows:
+        ws.append(row)
+    ws.sheet_format.defaultRowHeight = ROW_HEIGHT
+    ws.sheet_format.customHeight = True
+    for i, column in enumerate(table.columns, 1):
+        ws.column_dimensions[get_column_letter(i)].width = column.width
+    for cell in ws[1]:
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = HEADER_ALIGN
+        cell.border = GRID
+    kinds = [c.kind for c in table.columns]
+    keys = [c.key for c in table.columns]
+    for r, row_cells in enumerate(ws.iter_rows(min_row=2, max_row=len(table.rows) + 1), 0):
+        ws.row_dimensions[r + 2].height = ROW_HEIGHT
+        banded = table.group_of_row[r] % 2 == 1
+        for i, cell in enumerate(row_cells):
+            cell.border = GRID
+            cell.alignment = RIGHT if kinds[i] == "number" or keys[i] in ("duration",) else NO_WRAP
+            if banded:
+                cell.fill = BAND_FILL
+            if cell.value == tables.MISSING:
+                cell.font = MISSING_FONT
+                cell.alignment = CENTER
+        status = row_cells[keys.index("status")]
+        status.alignment = CENTER
+        if r in table.flagged_rows:
+            status.fill = STATUS_DIFF_FILL
+            status.font = DIFF_FONT
+        elif status.value == "ok":
+            status.font = OK_FONT
+    for r, key in table.marked:
+        cell = ws.cell(row=r + 2, column=keys.index(key) + 1)
+        cell.fill = DIFF_FILL
+        cell.font = DIFF_FONT
+    ws.row_dimensions[1].height = ROW_HEIGHT + 3
+    ws.freeze_panes = "C2"
+    if table.rows:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(table.columns))}{len(table.rows) + 1}"
+
+
 def _legend(ws, result: AuditResult) -> None:
     lines = [
         ("Continuity Ledger audit", ""),
@@ -60,16 +113,18 @@ def _legend(ws, result: AuditResult) -> None:
         ("Status column", "ok = matches its group's baseline; ≠ n = n differences (see Issues);"
                           " no baseline = no clear majority layout; single = only file in its group;"
                           " inventory = single files, not compared"),
-        ("Shaded cell", "this value differs from the group's baseline"),
-        ("Tinted row", "this file has at least one difference"),
+        ("≠ and shaded cell", "this value differs from the group's baseline; the Issues sheet says exactly how"),
+        ("Banding", "alternate seasons/groups are banded so each block of rows reads as one group"),
         ("—", "the track is missing from this file"),
+        ("Track cell", "language · role (if not main) · codec · channels (audio) · default / forced / HI"),
+        ("Episode", "the file name without the text every file in the season shares (show name, release tags);"
+                    " the full name is in the File name column"),
         ("Track layouts", "the audio and subtitle tracks of a file, in order. Files with the same track layout"
                           " can still differ in video, codec or default track; those show in Files differing"
                           " and on the Issues sheet"),
-        ("Flags", "D default, F forced, C commentary, HI hearing impaired, VI visually impaired"),
-        ("A1, A2 ... / S1, S2 ...", "audio and subtitle track groups of the row's own group,"
-                                     " most common first; extra groups are counted in A More / S More"
-                                     " and listed in full on the Tracks sheet"),
+        ("Flags (Tracks sheet)", "D default, F forced, C commentary, HI hearing impaired, VI visually impaired"),
+        ("Audio 1, 2 ... / Subtitle 1, 2 ...", "track groups of the row's own season, most common first;"
+                                              " extra groups are counted in +A / +S and listed on the Tracks sheet"),
     ]
     for line in lines:
         ws.append(list(line))
@@ -87,7 +142,7 @@ def write_xlsx(result: AuditResult, path: str | Path, audio_slots: int = 4, sub_
     summary = wb.active
     summary.title = "Summary"
     _write_sheet(summary, tables.summary_table(result))
-    _write_sheet(wb.create_sheet("Files"), tables.files_table(result, audio_slots, sub_slots), freeze="F2")
+    _write_overview(wb.create_sheet("Files"), tables.overview_table(result, audio_slots, sub_slots))
     _write_sheet(wb.create_sheet("Issues"), tables.issues_table(result), freeze="C2")
     _write_sheet(wb.create_sheet("Tracks"), tables.tracks_table(result), freeze="C2")
     if result.unreadable:
