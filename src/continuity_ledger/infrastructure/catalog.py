@@ -91,6 +91,7 @@ class Catalog:
         self._db.commit()
         self._library: tuple[int, str] | None = None  # (id, root) of the library being scanned
         self._probes: dict[str, tuple[str | None, dict[str, Any]]] = {}
+        self._index: dict[str, sqlite3.Row] = {}  # relative path -> file row (without probe data)
 
     # ----- libraries -------------------------------------------------------------
 
@@ -112,40 +113,50 @@ class Catalog:
         path = str(Path(target).expanduser().resolve())
         found = self.find(path)
         if found is None:
-            inner = [r["root"] for r in self.libraries() if _inside(r["root"], path)]
-            if inner:
-                raise CatalogError(
-                    f"{path} contains libraries already in the catalog ({', '.join(inner)}). "
-                    "Scan those folders, or use a new catalog file.")
+            inner = [r for r in self.libraries() if _inside(r["root"], path)]
             with self._lock:
                 cur = self._db.execute("INSERT INTO libraries (root, name, added) VALUES (?, ?, ?)",
                                        (path, os.path.basename(path) or path, now()))
+                lib_id = cur.lastrowid
+                # Libraries inside the new one (an earlier scan of one show, say) become part of it.
+                for child in inner:
+                    prefix = os.path.relpath(child["root"], path).replace(os.sep, "/")
+                    self._db.execute(
+                        "UPDATE files SET library_id = ?, relative_path = ? || '/' || relative_path"
+                        " WHERE library_id = ?", (lib_id, prefix, child["id"]))
+                    self._db.execute(
+                        "UPDATE scans SET library_id = ?, scope = CASE scope WHEN '' THEN ? ELSE ? || '/' || scope END"
+                        " WHERE library_id = ?", (lib_id, prefix, prefix, child["id"]))
+                    self._db.execute("DELETE FROM libraries WHERE id = ?", (child["id"],))
                 self._db.commit()
-            found = (cur.lastrowid, path, "")
+            found = (lib_id, path, "")
         self._library = (found[0], found[1])
+        self._index = {row["relative_path"]: row for row in self._db.execute(
+            "SELECT id, relative_path, size, mtime, status, sidecars, last_changed FROM files"
+            " WHERE library_id = ?", (found[0],))}
         return found
 
     # ----- probe cache protocol, used by scan() ----------------------------------
 
-    def _row_for(self, path: str) -> sqlite3.Row | None:
-        if self._library is None:
-            return None
-        lib_id, root = self._library
-        rel = os.path.relpath(path, root).replace(os.sep, "/")
-        return self._db.execute("SELECT * FROM files WHERE library_id = ? AND relative_path = ?",
-                                (lib_id, rel)).fetchone()
+    def _rel(self, path: str) -> str:
+        return os.path.relpath(path, self._library[1]).replace(os.sep, "/")
 
     def get(self, path: str, size: int, mtime: float) -> dict[str, Any] | None:
+        if self._library is None:
+            return None
+        row = self._index.get(self._rel(path))
+        if row is None or row["size"] != size or abs(row["mtime"] - mtime) > 1e-6:
+            return None
         with self._lock:
-            row = self._row_for(path)
-        if row is None or row["probe"] is None or row["size"] != size or abs(row["mtime"] - mtime) > 1e-6:
+            found = self._db.execute("SELECT probe, tool_version FROM files WHERE id = ?", (row["id"],)).fetchone()
+        if found is None or found["probe"] is None:
             return None
         try:
-            data = json.loads(row["probe"])
+            data = json.loads(found["probe"])
         except json.JSONDecodeError:
             return None
         with self._lock:
-            self._probes[path] = (row["tool_version"], data)
+            self._probes[path] = (found["tool_version"], data)
         return data
 
     def put(self, path: str, size: int, mtime: float, tool_version: str | None, data: dict[str, Any]) -> None:
@@ -170,18 +181,17 @@ class Catalog:
         stamp = now()
         counts = {"seen": 0, "added": 0, "changed": 0, "missing": 0, "unreadable": 0, "unchanged": 0}
         seen: set[str] = set()
+        unchanged: list[tuple[str, int]] = []
         with self._lock:
             for media in files:
-                rel = os.path.relpath(media.path, root).replace(os.sep, "/")
+                rel = self._rel(media.path)
                 seen.add(rel)
                 counts["seen"] += 1
                 status = "unreadable" if media.probe_error else "present"
                 counts["unreadable"] += status == "unreadable"
                 version, data = self._probes.get(media.path, (None, None))
-                sidecars = [asdict(s) for s in media.streams if s.external]
-                streams = [asdict(s) for s in media.streams]
-                old = self._db.execute("SELECT * FROM files WHERE library_id = ? AND relative_path = ?",
-                                       (lib_id, rel)).fetchone()
+                sidecars = _dump([asdict(s) for s in media.streams if s.external])
+                old = self._index.get(rel)
                 if old is None:
                     counts["added"] += 1
                     self._db.execute(
@@ -189,18 +199,23 @@ class Catalog:
                         " last_seen, last_changed, probe_error, tool_version, probe, sidecars, streams)"
                         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (lib_id, rel, media.size, media.mtime, status, stamp, stamp, stamp, media.probe_error,
-                         version, _dump(data), _dump(sidecars), _dump(streams)))
+                         version, _dump(data), sidecars, _dump([asdict(s) for s in media.streams])))
                     continue
                 changed = (old["size"] != media.size or abs(old["mtime"] - media.mtime) > 1e-6
-                           or old["status"] != status or (old["sidecars"] or "[]") != _dump(sidecars))
-                counts["changed" if changed else "unchanged"] += 1
+                           or old["status"] != status or (old["sidecars"] or "[]") != sidecars)
+                if not changed:
+                    counts["unchanged"] += 1
+                    unchanged.append((stamp, old["id"]))
+                    continue
+                counts["changed"] += 1
                 self._db.execute(
                     "UPDATE files SET size = ?, mtime = ?, status = ?, last_seen = ?, last_changed = ?,"
                     " probe_error = ?, tool_version = COALESCE(?, tool_version), probe = COALESCE(?, probe),"
                     " sidecars = ?, streams = ? WHERE id = ?",
-                    (media.size, media.mtime, status, stamp, stamp if changed else old["last_changed"],
-                     media.probe_error, version, _dump(data) if data is not None else None,
-                     _dump(sidecars), _dump(streams), old["id"]))
+                    (media.size, media.mtime, status, stamp, stamp, media.probe_error, version,
+                     _dump(data) if data is not None else None, sidecars,
+                     _dump([asdict(s) for s in media.streams]), old["id"]))
+            self._db.executemany("UPDATE files SET last_seen = ? WHERE id = ?", unchanged)
             if mark_missing:
                 rows = self._db.execute(
                     "SELECT id, relative_path FROM files WHERE library_id = ? AND status != 'missing'",

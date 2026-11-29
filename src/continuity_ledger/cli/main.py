@@ -254,10 +254,6 @@ def _offline_audit(args: argparse.Namespace, options: AuditOptions) -> AuditResu
             files = catalog.media_files(lib_id, scope)
             if args.limit:
                 files = files[: args.limit]
-            if len(parts) > 1:  # keep paths unique across libraries
-                name = os.path.basename(root)
-                for m in files:
-                    m.relative_path = f"{name}/{m.relative_path}"
             scan_root = os.path.join(root, *scope.split("/")) if scope else root
             results.append(audit_scan(ScanResult(root=scan_root, files=files), options))
     finally:
@@ -269,7 +265,8 @@ def _offline_audit(args: argparse.Namespace, options: AuditOptions) -> AuditResu
         root=results[0].root if len(results) == 1 else str(args.catalog),
         groups=[g for r in results for g in r.groups],
         unreadable=[m for r in results for m in r.unreadable],
-        meta={**results[0].meta, "catalog": str(args.catalog), "offline": True},
+        meta={**results[0].meta, "catalog": str(args.catalog), "offline": True,
+              "libraries": [r.root for r in results]},
     )
     if len(results) > 1:
         merged.meta["profiles"] = sorted({p for r in results for p in r.meta.get("profiles", [])})

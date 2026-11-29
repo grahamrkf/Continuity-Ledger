@@ -78,3 +78,15 @@ def test_export_is_unflagged_raw_data(example_season: Path, tmp_path: Path):
 
 def test_offline_without_catalog_file_is_an_error(tmp_path: Path):
     assert main(["audit", "--catalog", str(tmp_path / "none.sqlite"), "--offline", "-q"]) == 2
+
+
+@needs_ffmpeg
+def test_scanning_a_parent_folder_absorbs_an_earlier_show_scan(example_season: Path, tmp_path: Path, capsys):
+    catalog = tmp_path / "library.sqlite"
+    main(["scan", str(example_season / "Example Show (2020)"), "--catalog", str(catalog), "--no-cache", "-q"])
+    main(["scan", str(example_season), "--catalog", str(catalog), "--no-cache"])
+    assert "0 added, 0 changed, 0 now missing, 5 unchanged" in capsys.readouterr().err
+    with sqlite3.connect(catalog) as db:
+        assert db.execute("SELECT COUNT(*) FROM libraries").fetchone()[0] == 1
+        paths = [r for (r,) in db.execute("SELECT relative_path FROM files")]
+    assert all(p.startswith("Example Show (2020)/Season 01/") for p in paths)
