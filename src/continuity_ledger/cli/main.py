@@ -21,6 +21,7 @@ from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, defaul
 from continuity_ledger.infrastructure.catalog import Catalog, CatalogError, ChainCache
 from continuity_ledger.infrastructure.catalog import now as catalog_now
 from continuity_ledger.reports.text import summary_lines, write_catalog_json, write_csv, write_json
+from continuity_ledger.cli.progress import Progress
 from continuity_ledger.reports.xlsx import write_xlsx
 
 
@@ -48,7 +49,8 @@ def _add_scan_args(p: argparse.ArgumentParser, root_optional: bool = False) -> N
     p.add_argument("--cache", type=Path, default=None, metavar="PATH",
                    help=f"probe cache file (default {default_cache_path()})")
     p.add_argument("--no-cache", action="store_true", help="do not read or write the probe cache")
-    p.add_argument("-q", "--quiet", action="store_true", help="no progress output")
+    p.add_argument("-q", "--quiet", action="store_true",
+                   help="no progress output (otherwise a live line in a terminal, a line every 30 s in a log)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -106,21 +108,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _progress(quiet: bool):
-    if quiet or not sys.stderr.isatty():
-        return None
-
-    def report(done: int, total: int, name: str) -> None:
-        width = shutil.get_terminal_size((100, 20)).columns
-        text = f"[{done}/{total}] {name}"
-        sys.stderr.write("\r" + text[: width - 1].ljust(width - 1))
-        if done == total:
-            sys.stderr.write("\n")
-        sys.stderr.flush()
-
-    return report
-
-
 def _run_scan(args: argparse.Namespace, keep_files: bool = True):
     if not ffprobe.ffprobe_path():
         print("Error: ffprobe was not found. Install FFmpeg (it includes ffprobe).", file=sys.stderr)
@@ -153,8 +140,12 @@ def _run_scan(args: argparse.Namespace, keep_files: bool = True):
     try:
         if catalog is not None:
             catalog.begin_scan()
-        result = scan(root, options, cache, _progress(args.quiet),
-                      on_file=catalog.record_file if catalog is not None else None, keep_files=keep_files)
+        progress = Progress(args.quiet)
+        result = scan(root, options, cache, progress.probe,
+                      on_file=catalog.record_file if catalog is not None else None, keep_files=keep_files,
+                      listing=progress.listing)
+        if catalog is not None:
+            progress.step("Updating the catalog")
         if catalog is not None:
             counts = catalog.finish_scan(scope, started, mark_missing=not args.limit)
     finally:
@@ -235,7 +226,9 @@ def cmd_audit(args: argparse.Namespace) -> int:
                       "should not be written next to the media. Choose another location, or pass "
                       "--allow-output-in-root.", file=sys.stderr)
                 return 2
-    return _write_reports(args, audit_scan(_run_scan(args), options), outputs)
+    scanned = _run_scan(args)
+    Progress(args.quiet).step(f"Auditing {len(scanned.readable)} files")
+    return _write_reports(args, audit_scan(scanned, options), outputs)
 
 
 def _offline_audit(args: argparse.Namespace, options: AuditOptions) -> AuditResult:
@@ -254,6 +247,8 @@ def _offline_audit(args: argparse.Namespace, options: AuditOptions) -> AuditResu
             raise CatalogError("the catalog has no libraries yet; run scan --catalog first")
         results = []
         for lib_id, root, scope in parts:
+            Progress(args.quiet).step(f"Reading {os.path.join(root, *scope.split('/')) if scope else root}"
+                                      " from the catalog and auditing")
             files = catalog.media_files(lib_id, scope)
             if args.limit:
                 files = files[: args.limit]
@@ -280,12 +275,16 @@ def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[
     result.meta["generated"] = datetime.now().isoformat(timespec="seconds")
     for line in summary_lines(result):
         print(line)
+    progress = Progress(args.quiet)
     if args.xlsx:
+        progress.step("Writing the XLSX report")
         print(f"XLSX report: {write_xlsx(result, args.xlsx, args.audio_slots, args.sub_slots)}")
     if args.csv:
+        progress.step("Writing the CSV reports")
         paths = write_csv(result, args.csv, args.audio_slots, args.sub_slots)
         print(f"CSV reports: {', '.join(str(p) for p in paths)}")
     if args.json:
+        progress.step("Writing the JSON report")
         print(f"JSON report: {write_json(result, args.json)}")
     if not outputs:
         print("No report written. Add --xlsx, --csv or --json to save one.")

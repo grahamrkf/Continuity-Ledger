@@ -64,7 +64,8 @@ class ScanResult:
 SEASON_DIR = re.compile(r"^(season[ ._-]*\d+|s\d{1,3}|specials?)$", re.IGNORECASE)
 
 
-def discover(root: Path, options: ScanOptions, skipped: list[str] | None = None) -> list[Path]:
+def discover(root: Path, options: ScanOptions, skipped: list[str] | None = None,
+             listing: Callable[[int, int], None] | None = None) -> list[Path]:
     """List candidate files in natural order, skipping hidden folders and extras folders that
     sit next to main content. Skipped extras folders are added to ``skipped``."""
     excluded = {name.casefold() for name in options.exclude_dirs}
@@ -74,7 +75,11 @@ def discover(root: Path, options: ScanOptions, skipped: list[str] | None = None)
     found: list[Path] = []
     if root.is_file():
         return [root]
+    folders = 0
     for directory, dirnames, filenames in os.walk(root):
+        folders += 1
+        if listing:
+            listing(folders, len(found))
         beside_content = any(
             os.path.splitext(f)[1].casefold() in extensions for f in filenames
         ) or any(SEASON_DIR.match(d) for d in dirnames)
@@ -112,6 +117,7 @@ def scan(
     progress: Callable[[int, int, str], None] | None = None,
     on_file: Callable[[MediaFile], None] | None = None,
     keep_files: bool = True,
+    listing: Callable[[int, int], None] | None = None,
 ) -> ScanResult:
     """Probe every file under ``root``. ``on_file`` is called for each file as soon as it is
     done (for example to store it in a catalog). With ``keep_files=False`` only unreadable
@@ -121,7 +127,7 @@ def scan(
     root_path = Path(root).expanduser().resolve()
     base = root_path.parent if root_path.is_file() else root_path
     result = ScanResult(root=str(root_path))
-    paths = discover(root_path, options, result.skipped_extras)
+    paths = discover(root_path, options, result.skipped_extras, listing)
     version = ffprobe.ffprobe_version()
     listings: dict[Path, list[str]] = {}
     if options.sidecars:
