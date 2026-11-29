@@ -9,6 +9,7 @@
 - Catalogs can be opened read-only (`Catalog(path, readonly=True)`); viewing never writes to them.
 - **Audit rules.** A `rules.toml` sets each check's priority (critical, high, medium, low or off) globally, per library folder and per show, plus tolerances, equivalences, conditional language requirements (`[[require]]`), summaries, and how Specials and extras folders are treated. Shows known to be bad can be ignored. `--rules PATH`, `--preset strict|standard`, and a new `rules` command (`--show FOLDER`, `--check`). See `rules.example.toml`.
 - **Standard preset, now the default.** Leaves out the usual noise and folds several release differences of one file into one line. `--preset strict` keeps the 0.1 behaviour.
+- **File naming checks**: `season_split` (one season in two folders, such as `Season 1` and `Season 01`, now audited as one season) and `name_pattern` (a file named differently from the rest of its season). Both low; turn them off or raise them like any other check. The demo catalog has an example.
 - New checks: unusual file size per minute (low in standard) and conditional requirements.
 - The JSON report names the check and the scope that set each finding's priority (`rule`, `rule_source`, `priority`).
 

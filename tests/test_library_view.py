@@ -75,3 +75,11 @@ def test_issue_levels_follow_the_rules(demo: Path):
     assert short.episode.startswith("S02E06")
     issue = next(i for i in standard["cartoons"].shows[0].groups[0].issues)
     assert issue.rule and issue.rule_source
+
+
+def test_split_season_shows_as_one_season_with_both_folders(demo: Path):
+    anime = trees(demo)["anime"]
+    lantern = next(s for s in anime.shows if s.title.startswith("Lantern Road"))
+    assert [(g.title, len(g.rows)) for g in lantern.groups] == [("Season 1 + Season 01", 12)]
+    kinds = {i.kind: i.count for i in lantern.groups[0].issues}
+    assert kinds == {"season_split": 4, "name_pattern": 4}

@@ -78,7 +78,20 @@ def _anime() -> list:
         audio = [_audio("jpn", n != 5), _audio("eng", n == 5)]
         return [video, *audio, _sub("eng", "Full", True)]
 
-    return (_episodes(show, 1, 12, s1) + _episodes(show, 2, 6, s2) + _episodes(bakery, 1, 10, b1))
+    # One season in two folders: E01-E08 in "Season 1" with the usual names, E09-E12 in
+    # "Season 01" still named the way an older release group named them.
+    lantern = "Lantern Road (2017)"
+    split = []
+    for n in range(1, 13):
+        streams = _probe([_video(), _audio("jpn", True), _audio("eng"), _sub("eng", "Full", True)])
+        if n <= 8:
+            split.append((f"{lantern}/Season 1/Lantern Road - S01E{n:02d} - Episode {n} [Bluray-1080p].mkv",
+                          streams, 900 * 1024 * 1024))
+        else:
+            split.append((f"{lantern}/Season 01/[Kumo] Chouchin Michi - {n:02d} (1080p).mkv",
+                          streams, 900 * 1024 * 1024))
+
+    return (_episodes(show, 1, 12, s1) + _episodes(show, 2, 6, s2) + _episodes(bakery, 1, 10, b1) + split)
 
 
 def _cartoons() -> list:
