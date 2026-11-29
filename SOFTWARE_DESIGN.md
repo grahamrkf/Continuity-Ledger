@@ -1,7 +1,7 @@
 # Continuity Ledger — Software Design Document
 
 **Status:** Draft  
-**Version:** 0.2  
+**Version:** 0.3  
 **License:** MIT
 
 ## 1. Purpose
@@ -57,12 +57,13 @@ Continuity Ledger is useful without a media server, database server, Docker inst
 - Remux-based editing that never re-encodes streams.
 - Session save/restore and operation history.
 - CLI for scanning, auditing, comparing and reporting.
+- Optional language profiles (opt-in): per library or show, a primary audio language, optional secondary languages, an expected default and expected subtitles. Files are labelled (dual, Japanese only, English only, ...) and files that do not meet the profile are reported. Without a profile the audit is neutral, exactly as before. Changed in v0.3 at the user's request; previously language preferences were left entirely to Ledgarr.
 - A desktop GUI over the same core, after the CLI and reports.
 
 ### Out of scope
 
 - Any re-encoding, including generating new audio tracks. (Audio-variant generation is a Ledgarr feature.)
-- Language preferences or policies, such as "English must be default". (Ledgarr feature.)
+- Acting on language preferences: searching for, grabbing or choosing replacement releases, or editing files to match a profile. (Ledgarr feature.)
 - Searching for, downloading or re-grabbing replacement releases. Continuity Ledger reports the files; the user or Ledgarr acts on them.
 - Sonarr, Radarr, Recyclarr or media-server integration.
 - File renaming and metadata-provider lookups (TheTVDB, TMDB). Library tools already handle naming.

@@ -73,3 +73,21 @@ def test_extras_folders_are_skipped_by_default(example_season: Path, tmp_path: P
     main(["audit", str(example_season), "--json", str(tmp_path / "b.json"), "--no-cache", "-q", "--include-extras"])
     data = json.loads((tmp_path / "b.json").read_text())
     assert sum(len(g["files"]) for g in data["groups"]) == 6
+
+
+@needs_ffmpeg
+def test_prefer_adds_language_column(example_season: Path, tmp_path: Path):
+    from openpyxl import load_workbook
+    out = tmp_path / "r.xlsx"
+    assert main(["audit", str(example_season), "--xlsx", str(out), "--no-cache", "-q", "--prefer", "jpn,eng"]) == 0
+    files = load_workbook(out)["Files"]
+    header = [c.value for c in files[1]]
+    assert header[:3] == ["Status", "Language", "Episode"]
+    statuses = {r[1] for r in files.iter_rows(min_row=2, values_only=True)}
+    assert statuses <= {"dual", "jpn only"} and statuses
+    assert files.freeze_panes == "D2"
+
+
+@needs_ffmpeg
+def test_missing_profiles_file_is_an_error(example_season: Path, tmp_path: Path):
+    assert main(["audit", str(example_season), "--no-cache", "-q", "--profiles", str(tmp_path / "none.toml")]) == 2

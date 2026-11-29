@@ -133,6 +133,9 @@ class GroupAudit:
     baseline_source: str  # "majority", "reference", "none", "single"
     baseline_layout: str | None
     differences: list[Difference] = field(default_factory=list)
+    # Only with a language profile: file -> status ("dual", "jpn only", ...) and profile name.
+    language_status: dict[str, str] = field(default_factory=dict)
+    profiles: dict[str, str] = field(default_factory=dict)
 
     def differences_for(self, relative_path: str) -> list[Difference]:
         return [d for d in self.differences if d.file == relative_path]
