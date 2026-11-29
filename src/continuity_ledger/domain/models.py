@@ -129,6 +129,7 @@ class Difference:
     rule: str = ""
     rule_source: str = ""
     priority: str = ""
+    parts: tuple = ()  # for a "different release" line: the checks folded into it
 
 
 @dataclass
@@ -145,6 +146,7 @@ class GroupAudit:
     profiles: dict[str, str] = field(default_factory=dict)
     rules: Any = None  # the EffectiveRules applied to this group
     ignored: str = ""  # why nothing is reported for this group (a show marked bad, Specials ignored)
+    hidden: list[Difference] = field(default_factory=list)  # findings of checks hidden for now (GUI only)
 
     def differences_for(self, relative_path: str) -> list[Difference]:
         return [d for d in self.differences if d.file == relative_path]

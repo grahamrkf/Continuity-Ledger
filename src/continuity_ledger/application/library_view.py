@@ -103,6 +103,11 @@ class GroupView:
     def key(self) -> str:
         return self.audit.group.key
 
+    @property
+    def hidden(self) -> int:
+        """Findings of checks hidden for now."""
+        return len(self.audit.hidden)
+
     def title_keys(self) -> dict[str, str]:
         """Column key -> a key that is the same for equivalent columns in other groups of the show."""
         seen: Counter = Counter()
@@ -142,6 +147,10 @@ class ShowView:
     def files(self) -> int:
         return sum(len(g.rows) for g in self.groups)
 
+    @property
+    def hidden(self) -> int:
+        return sum(g.hidden for g in self.groups)
+
 
 @dataclass
 class LibraryTree:
@@ -162,6 +171,21 @@ class LibraryTree:
     @property
     def level(self) -> str | None:
         return worst(self.counts)
+
+    @property
+    def hidden(self) -> int:
+        return sum(s.hidden for s in self.shows)
+
+    def found_by_check(self) -> dict[str, int]:
+        """Findings per check in this library, hidden ones included (a release line counts for
+        each check folded into it)."""
+        out: Counter = Counter()
+        for show in self.shows:
+            for group in show.groups:
+                for d in group.audit.differences + group.audit.hidden:
+                    for check in d.parts or (d.rule,):
+                        out[check] += 1
+        return dict(out)
 
 
 def _counts(issues: list[Issue]) -> dict[str, int]:

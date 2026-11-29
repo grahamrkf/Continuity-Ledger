@@ -68,7 +68,10 @@ A read-only viewer for catalogs. It opens a catalog (also a copy on another comp
 - the issues of what you selected, grouped by priority. Clicking an issue selects its files;
 - every track of the selected file, and why it was reported.
 
-Viewing never writes to the catalog. The rules preset can be switched in the toolbar. **Rules → Edit rules** shows every check, setting and requirement for everywhere, a library or a show, and saves `rules.toml` (the CLI reads the same file). Right-click an issue to stop reporting it, or lower or raise it, for that show, its library or everywhere.
+Viewing never writes to the catalog. The rules preset can be switched in the toolbar. **Rules → Edit rules** shows every check, setting and requirement for everywhere, a library or a show, and saves `rules.toml` (the CLI reads the same file). Two kinds of change are kept apart:
+
+- **Hide for now** (toolbar **Hide checks…**, Ctrl+H, or right-click an issue → *Hide for now*) leaves a check's findings out of the window until you show them again or close the program. Nothing is saved and the CLI never sees it; the status bar and a grey *Hidden for now* line in the issues list say what is hidden, with **Show all** to bring it back.
+- **Change rule** (right-click an issue → *Change rule (saves to rules.toml)*, or **Rules → Edit rules**) writes the rules file, which the CLI reads too. In the editor, **Try without saving** uses the changes in the window only; a bar then shows that unsaved rules are in use, with **Save to rules file** and **Revert**, and closing the editor asks before anything is lost.
 
 **Scan → Libraries and scan settings** lists the catalog's libraries with the scan settings each one keeps in the catalog (skipped folders, extras, subtitle files, minimum size, file types, parallel reads), adds new libraries and scans with progress and Cancel; right-click a library, show or season to re-scan just that folder. Scanning needs the media folders on the computer running the GUI. On a server, `continuity-ledger scan --catalog library.sqlite` re-scans every library with the same stored settings (`--library NAME` for some of them).
 

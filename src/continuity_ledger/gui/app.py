@@ -6,6 +6,7 @@ Run with ``continuity-ledger-gui [CATALOG]`` or ``python -m continuity_ledger.gu
 from __future__ import annotations
 
 import argparse
+import copy
 import html
 import os
 import sys
@@ -16,9 +17,9 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QMenu, QStyleFactory, QCheckBox, QComboBox, QFileDialog, QHeaderView, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QSplitter, QTextBrowser, QToolBar, QTreeView, QTreeWidget, QTreeWidgetItem,
-    QWidget,
+    QAbstractItemView, QApplication, QFrame, QHBoxLayout, QMenu, QPushButton, QStyleFactory, QCheckBox, QComboBox,
+    QFileDialog, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QSplitter, QTextBrowser, QToolBar,
+    QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from continuity_ledger import __version__
@@ -103,6 +104,9 @@ class MainWindow(QMainWindow):
         self.rules_path: str | None = self.settings.get("rules_file") or None
         self.preset: str | None = None
         self.rules: RuleSet = self._load_rules()
+        self.saved_rules: RuleSet = copy.deepcopy(self.rules)  # the rules as in the rules file (or preset)
+        self.rules_unsaved = False  # rules tried in the editor and not saved
+        self.hidden: dict[str, set[str]] = {}  # checks hidden for now, per scope; never saved
         self.pool = QThreadPool.globalInstance()
         self.scope: tuple = ()  # (library index,) / (library, show) / (library, show, group)
         self.setWindowTitle(APP_NAME)
@@ -153,9 +157,31 @@ class MainWindow(QMainWindow):
         centre.addWidget(self.files)
         centre.addWidget(bottom)
         centre.setSizes([600, 300])
+        self.unsaved_bar = QFrame()
+        self.unsaved_bar.setObjectName("unsavedRules")
+        self.unsaved_bar.setFrameShape(QFrame.StyledPanel)
+        bar_layout = QHBoxLayout(self.unsaved_bar)
+        bar_layout.setContentsMargins(8, 4, 8, 4)
+        self.unsaved_label = QLabel()
+        self.unsaved_label.setWordWrap(True)
+        bar_layout.addWidget(self.unsaved_label, 1)
+        save_btn = QPushButton("Save to rules file")
+        save_btn.clicked.connect(self.save_tried_rules)
+        revert_btn = QPushButton("Revert")
+        revert_btn.setToolTip("Go back to the rules in the rules file")
+        revert_btn.clicked.connect(self.revert_rules)
+        bar_layout.addWidget(save_btn)
+        bar_layout.addWidget(revert_btn)
+        self.unsaved_bar.setVisible(False)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(2)
+        right_layout.addWidget(self.unsaved_bar)
+        right_layout.addWidget(centre, 1)
         main = QSplitter(Qt.Horizontal)
         main.addWidget(self.nav)
-        main.addWidget(centre)
+        main.addWidget(right)
         main.setSizes([300, 1200])
         self.setCentralWidget(main)
 
@@ -186,7 +212,22 @@ class MainWindow(QMainWindow):
         self.preset_box.setToolTip("strict reports every difference; standard leaves out the usual noise")
         self.preset_box.currentIndexChanged.connect(self._preset_changed)
         bar.addWidget(self.preset_box)
+        bar.addSeparator()
+        self.hide_btn = QPushButton("Hide checks…")
+        self.hide_btn.setToolTip("Hide some checks' findings for now. Nothing is saved; the rules file is not changed.")
+        self.hide_btn.clicked.connect(self.choose_hidden)
+        bar.addWidget(self.hide_btn)
 
+        self.hidden_label = QLabel()
+        self.hidden_label.setAccessibleName("Hidden checks")
+        self.show_hidden_btn = QPushButton("Show all")
+        self.show_hidden_btn.setToolTip("Show the hidden checks' findings again")
+        self.show_hidden_btn.setFlat(True)
+        self.show_hidden_btn.clicked.connect(lambda: self.set_hidden({}))
+        self.hidden_label.setVisible(False)
+        self.show_hidden_btn.setVisible(False)
+        self.statusBar().addPermanentWidget(self.hidden_label)
+        self.statusBar().addPermanentWidget(self.show_hidden_btn)
         self.mode_label = QLabel()
         self.statusBar().addPermanentWidget(self.mode_label)
         from continuity_ledger.gui.scan_dialog import ScanProgress
@@ -224,6 +265,9 @@ class MainWindow(QMainWindow):
         rules_menu = self.menuBar().addMenu("&Rules")
         rules_menu.addAction(QAction("&Edit rules…", self, shortcut=QKeySequence("Ctrl+R"),
                                      triggered=lambda: self.edit_rules()))
+        rules_menu.addAction(QAction("&Hide checks for now…", self, shortcut=QKeySequence("Ctrl+H"),
+                                     triggered=self.choose_hidden))
+        rules_menu.addAction(QAction("&Show hidden checks", self, triggered=lambda: self.set_hidden({})))
         rules_menu.addSeparator()
         rules_menu.addAction(QAction("Use rules &file…", self, triggered=self.choose_rules))
         rules_menu.addAction(QAction("&Reload rules", self, shortcut=QKeySequence("F5"), triggered=self.reload_rules))
@@ -297,7 +341,81 @@ class MainWindow(QMainWindow):
 
     def reload_rules(self) -> None:
         self.rules = self._load_rules()
+        self.saved_rules = copy.deepcopy(self.rules)
+        self._set_unsaved(False)
         self._start_audit()
+
+    def _set_unsaved(self, unsaved: bool) -> None:
+        self.rules_unsaved = unsaved
+        path = Path(self.rules.source) if self.rules.source else default_rules_path()
+        self.unsaved_label.setText(f"<b>Trying rules that are not saved.</b> They are used in this window until "
+                                   f"you close the program; {_e(path)} is unchanged and the CLI does not "
+                                   f"see them.")
+        self.unsaved_bar.setStyleSheet(
+            f"#unsavedRules {{ background: {theme().level_fill['medium']}; border: 1px solid "
+            f"{theme().level_text['medium']}; border-radius: 3px; }} #unsavedRules QLabel {{ color: {theme().text}; }}")
+        self.unsaved_bar.setVisible(unsaved)
+        self._update_mode()
+
+    def save_tried_rules(self) -> None:
+        from continuity_ledger.gui.rules_dialog import save_rules
+        path = Path(self.rules.source) if self.rules.source else default_rules_path()
+        try:
+            save_rules(self.rules, path)
+        except (RulesError, OSError) as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not save the rules.\n\n{exc}")
+            return
+        self._rules_saved(self.rules)
+        self.statusBar().showMessage(f"Rules saved to {path} (the old file is kept as {path.name}.bak).", 10000)
+
+    def revert_rules(self) -> None:
+        self.rules = copy.deepcopy(self.saved_rules)
+        self._rules_applied(self.rules)
+        self._set_unsaved(False)
+
+    # ----- hiding checks for now (never saved) -------------------------------------------
+
+    def choose_hidden(self) -> None:
+        from continuity_ledger.gui.hide_dialog import HideChecksDialog
+        found: dict[str, int] = {}
+        for tree in self.trees.values():
+            for check, n in tree.found_by_check().items():
+                found[check] = found.get(check, 0) + n
+        dialog = HideChecksDialog(self.hidden, found, self)
+        if dialog.exec():
+            self.set_hidden(dialog.result_hidden())
+
+    def set_hidden(self, hidden: dict[str, set[str]]) -> None:
+        self.hidden = {scope: set(checks) for scope, checks in hidden.items() if checks}
+        self._start_audit()
+        self._update_hidden_status()
+
+    def hide_for_now(self, scope: str, check: str) -> None:
+        hidden = {s: set(c) for s, c in self.hidden.items()}
+        hidden.setdefault(scope, set()).add(check)
+        self.set_hidden(hidden)
+        from continuity_ledger.gui.hide_dialog import scope_text
+        label = _checks()[check].label if check in _checks() else check
+        self.statusBar().showMessage(f"Hidden for now: {label} {scope_text(scope)}. Nothing was saved; "
+                                     "Show all brings it back.", 15000)
+
+    def show_again(self, check: str) -> None:
+        self.set_hidden({s: c - {check} for s, c in self.hidden.items()})
+
+    def _update_hidden_status(self) -> None:
+        checks = len({c for cs in self.hidden.values() for c in cs})
+        if not checks:
+            self.hidden_label.setVisible(False)
+            self.show_hidden_btn.setVisible(False)
+            return
+        findings = sum(t.hidden for t in self.trees.values())
+        text = f"Hidden for now: {checks} {'check' if checks == 1 else 'checks'}"
+        if self.trees:
+            text += f" ({findings} {'finding' if findings == 1 else 'findings'})"
+        self.hidden_label.setText(text)
+        self.hidden_label.setToolTip("Hidden only in this window until you close the program; nothing is saved.")
+        self.hidden_label.setVisible(True)
+        self.show_hidden_btn.setVisible(True)
 
     def _scope_names(self):
         """Library roots and (show folder, library root) pairs from the audited catalog."""
@@ -314,8 +432,24 @@ class MainWindow(QMainWindow):
         roots, shows = self._scope_names()
         path = Path(self.rules.source) if self.rules.source else default_rules_path()
         dialog = RulesDialog(self.rules, roots, shows, self, path=path, scope=scope)
-        dialog.applied.connect(self._rules_applied)
+        before, before_unsaved = self.rules, self.rules_unsaved
+        dialog.tried.connect(self._rules_tried)
+        dialog.saved.connect(self._rules_saved)
+
+        def discard() -> None:
+            self._rules_applied(before)
+            self._set_unsaved(before_unsaved)
+        dialog.discarded.connect(discard)
         dialog.exec()
+
+    def _rules_tried(self, rules: RuleSet) -> None:
+        self._rules_applied(rules)
+        self._set_unsaved(True)
+
+    def _rules_saved(self, rules: RuleSet) -> None:
+        self._rules_applied(rules)
+        self.saved_rules = copy.deepcopy(rules)
+        self._set_unsaved(False)
 
     def _rules_applied(self, rules: RuleSet) -> None:
         if rules.source and rules.source != self.rules_path:
@@ -332,11 +466,23 @@ class MainWindow(QMainWindow):
 
     def _issue_menu(self, pos) -> None:
         item = self.issues.itemAt(pos)
-        issue = item.data(0, Qt.UserRole) if item else None
-        if not isinstance(issue, Issue) or not issue.rule or issue.rule not in _checks():
+        data = item.data(0, Qt.UserRole) if item else None
+        if isinstance(data, tuple) and data and data[0] == "hidden":
+            menu = QMenu(self)
+            if data[1]:
+                label = _checks()[data[1]].label if data[1] in _checks() else data[1]
+                menu.addAction(f"Show {label} again", lambda: self.show_again(data[1]))
+            menu.addAction("Show all hidden checks", lambda: self.set_hidden({}))
+            menu.addAction("Hide checks…", self.choose_hidden)
+            menu.exec(self.issues.viewport().mapToGlobal(pos))
+            return
+        issue = data
+        if not isinstance(issue, Issue):
+            return
+        rules = [r for r in (issue.parts or (issue.rule,)) if r in _checks()]
+        if not rules:
             return
         tree = self.trees.get(self.scope[0]) if self.scope else None
-        label = _checks()[issue.rule].label
         menu = QMenu(self)
         scopes = []
         if issue.show:
@@ -344,10 +490,23 @@ class MainWindow(QMainWindow):
         if tree is not None:
             scopes.append((f"in {tree.info.name}", f"library:{tree.info.root}"))
         scopes.append(("everywhere", "global"))
-        for verb, level in (("Don't report", "off"), ("Lower to low", "low"), ("Raise to high", "high")):
-            sub = menu.addMenu(f"{verb}: {label}")
+
+        # Hiding first: it changes only this window, for now.
+        for rule in rules:
+            sub = menu.addMenu(f"Hide for now: {_checks()[rule].label}")
+            sub.setToolTip("Only in this window until you close the program; nothing is saved")
             for text, scope in scopes:
-                sub.addAction(text, lambda s=scope, lv=level: self._override(s, issue.rule, lv))
+                sub.addAction(text, lambda s=scope, r=rule: self.hide_for_now(s, r))
+        menu.addSeparator()
+        path = Path(self.rules.source) if self.rules.source else default_rules_path()
+        change = menu.addMenu(f"Change rule (saves to {path.name})")
+        change.setToolTip(f"Writes {path}; the CLI uses it too")
+        for rule in rules:
+            label = _checks()[rule].label
+            for verb, level in (("Don't report", "off"), ("Lower to low", "low"), ("Raise to high", "high")):
+                sub = change.addMenu(f"{verb}: {label}")
+                for text, scope in scopes:
+                    sub.addAction(text, lambda s=scope, r=rule, lv=level: self._override(s, r, lv))
         menu.addSeparator()
         if issue.show:
             menu.addAction(f"Edit rules for {display_show(issue.show)}…",
@@ -356,17 +515,26 @@ class MainWindow(QMainWindow):
         menu.exec(self.issues.viewport().mapToGlobal(pos))
 
     def _override(self, scope: str, check: str, level: str) -> None:
+        """Change one rule and save it. Only this change is written: rules being tried
+        without saving stay unsaved."""
         from continuity_ledger.gui.rules_dialog import save_rules
-        rules = self.rules.with_override(scope, check, level)
+        saved = self.saved_rules.with_override(scope, check, level)
         path = Path(self.rules.source) if self.rules.source else default_rules_path()
         try:
-            save_rules(rules, path)
+            save_rules(saved, path)
         except (RulesError, OSError) as exc:
             QMessageBox.warning(self, APP_NAME, f"Could not save the rule.\n\n{exc}")
             return
-        self.statusBar().showMessage(f"{check} set to {level} ({scope}) in {path}. Rules → Edit rules to change it.",
-                                     15000)
-        self._rules_applied(rules)
+        self.saved_rules = copy.deepcopy(saved)
+        self.statusBar().showMessage(f"{check} set to {level} ({scope}) and saved to {path}. "
+                                     "Rules → Edit rules to change it.", 15000)
+        if self.rules_unsaved:
+            current = self.rules.with_override(scope, check, level)
+            current.source = saved.source
+            self._rules_applied(current)
+            self._set_unsaved(True)
+        else:
+            self._rules_applied(saved)
 
     # ----- scanning ----------------------------------------------------------------------
 
@@ -440,7 +608,7 @@ class MainWindow(QMainWindow):
             return
         self.generation += 1
         self.trees = {}
-        task = AuditTask(self.view, self.libraries, self.rules, self.generation)
+        task = AuditTask(self.view, self.libraries, self.rules.with_hidden(self.hidden), self.generation)
         task.signals.ready.connect(self._library_ready)
         task.signals.failed.connect(self._library_failed)
         task.signals.finished.connect(self._audit_finished)
@@ -467,6 +635,7 @@ class MainWindow(QMainWindow):
 
     def _audit_finished(self, generation: int) -> None:
         if generation == self.generation:
+            self._update_hidden_status()
             files = sum(len(g.rows) for t in self.trees.values() for s in t.shows for g in s.groups)
             self.statusBar().showMessage(f"Audited {files} files from the catalog (no media accessed).", 10000)
 
@@ -479,6 +648,8 @@ class MainWindow(QMainWindow):
         if reachable and len(reachable) < len(self.libraries):
             media = f"media reachable for {', '.join(reachable)}"
         rules = self.rules.source or "no rules file"
+        if self.rules_unsaved:
+            rules += ", unsaved changes"
         self.mode_label.setText(f"{self.view.path.name} · read-only · {media} · rules: {self.rules.preset}"
                                 f" ({rules})")
 
@@ -503,18 +674,18 @@ class MainWindow(QMainWindow):
         selected = self.scope
         self.nav.blockSignals(True)
         item.takeChildren()
-        _badge(item, tree.level, tree.counts)
+        _badge(item, tree.level, tree.counts, tree.hidden)
         for s, show in enumerate(tree.shows):
             child = QTreeWidgetItem([show.title])
             child.setData(0, Qt.UserRole, (index, s))
             child.setToolTip(0, f"{show.name}\n{show.files} files · {counts_text(show.counts)}")
-            _badge(child, show.level, show.counts)
+            _badge(child, show.level, show.counts, show.hidden)
             item.addChild(child)
             if len(show.groups) > 1 or show.groups[0].audit.group.how == "season":
                 for g, group in enumerate(show.groups):
                     leaf = QTreeWidgetItem([group.title])
                     leaf.setData(0, Qt.UserRole, (index, s, g))
-                    _badge(leaf, group.level, group.counts)
+                    _badge(leaf, group.level, group.counts, group.hidden)
                     if group.audit.ignored:
                         leaf.setText(1, "ignored")
                         leaf.setToolTip(1, group.audit.ignored)
@@ -635,6 +806,33 @@ class MainWindow(QMainWindow):
                 child.setData(0, Qt.UserRole, issue)
                 top.addChild(child)
             top.setExpanded(level in ("critical", "high") or len(issues) < 40)
+        self._fill_hidden(shows)
+
+    def _fill_hidden(self, shows) -> None:
+        """One grey line for the findings of hidden checks in this scope, so nothing disappears unseen."""
+        if not self.hidden:
+            return
+        found: dict[str, int] = {}
+        for show in shows:
+            for group in show.groups:
+                for d in group.audit.hidden:
+                    found[d.rule] = found.get(d.rule, 0) + 1
+        total = sum(found.values())
+        top = QTreeWidgetItem([f"Hidden for now ({total} {'finding' if total == 1 else 'findings'})"])
+        top.setForeground(0, QBrush(QColor(theme().dim)))
+        top.setToolTip(0, "Checks hidden in this window until you close the program. Nothing is saved. "
+                          "Right-click to show them again.")
+        top.setData(0, Qt.UserRole, ("hidden", ""))
+        self.issues.addTopLevelItem(top)
+        names = {c for cs in self.hidden.values() for c in cs}
+        for check in sorted(names | set(found), key=lambda c: -found.get(c, 0)):
+            label = _checks()[check].label if check in _checks() else check
+            n = found.get(check, 0)
+            child = QTreeWidgetItem([f"{label}: {n} {'finding' if n == 1 else 'findings'} here"])
+            child.setForeground(0, QBrush(QColor(theme().dim)))
+            child.setData(0, Qt.UserRole, ("hidden", check))
+            top.addChild(child)
+        top.setExpanded(True)
 
     def _issue_selected(self) -> None:
         items = self.issues.selectedItems()
@@ -666,6 +864,7 @@ class MainWindow(QMainWindow):
         self.settings["theme"] = name
         save_settings(self.settings)
         apply_theme(QApplication.instance(), name)
+        self._set_unsaved(self.rules_unsaved)
         self._refresh_files()
         for i in range(self.nav.topLevelItemCount()):
             if i in self.trees:
@@ -730,11 +929,16 @@ def _checks():
     return CHECKS
 
 
-def _badge(item: QTreeWidgetItem, level: str | None, counts: dict[str, int]) -> None:
+def _badge(item: QTreeWidgetItem, level: str | None, counts: dict[str, int], hidden: int = 0) -> None:
+    more = f"\n{hidden} hidden for now" if hidden else ""
     if level:
         item.setText(1, f"{counts[level]} {level}")
         item.setForeground(1, QBrush(QColor(theme().level_text[level])))
-        item.setToolTip(1, counts_text(counts))
+        item.setToolTip(1, counts_text(counts) + more)
+    elif hidden:
+        item.setText(1, f"{hidden} hidden")
+        item.setForeground(1, QBrush(QColor(theme().dim)))
+        item.setToolTip(1, f"No issues shown; {hidden} hidden for now")
     else:
         item.setText(1, "")
 

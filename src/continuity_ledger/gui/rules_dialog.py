@@ -50,7 +50,12 @@ def _value_text(value) -> str:
 
 
 class RulesDialog(QDialog):
-    applied = Signal(object)  # RuleSet, after Apply or Save
+    """Edits a copy of the rules. "Try without saving" uses them in the window for this session
+    only; "Save" writes the rules file. Closing with changes that are not saved asks first."""
+
+    tried = Signal(object)  # RuleSet in use for this session, not saved
+    saved = Signal(object)  # RuleSet written to the rules file
+    discarded = Signal()  # tried rules thrown away on closing: go back to the rules from before
 
     def __init__(self, rules: RuleSet, libraries: list[str], shows: list[tuple[str, str]], parent=None,
                  path: Path | None = None, scope: str | None = None):
@@ -127,14 +132,14 @@ class RulesDialog(QDialog):
         self.tabs.addTab(req_page, "Requirements")
 
         bb = QDialogButtonBox()
-        apply = bb.addButton("Apply", QDialogButtonBox.ApplyRole)
-        apply.setToolTip("Re-audit with these rules without saving them")
-        apply.clicked.connect(self.apply)
-        save = bb.addButton("Save", QDialogButtonBox.AcceptRole)
-        save.setToolTip(f"Write {self.path} and re-audit")
+        apply = bb.addButton("Try without saving", QDialogButtonBox.ApplyRole)
+        apply.setToolTip("Re-audit with these rules for this session only; the rules file is not changed")
+        apply.clicked.connect(self.try_rules)
+        save = bb.addButton("Save to rules file", QDialogButtonBox.AcceptRole)
+        save.setToolTip(f"Write {self.path} (the old file is kept as .bak) and re-audit")
         save.clicked.connect(self.save)
         close = bb.addButton(QDialogButtonBox.Close)
-        close.clicked.connect(self.close)
+        close.clicked.connect(self.reject)
         lay = QVBoxLayout(self)
         lay.addLayout(top)
         lay.addWidget(self.ignore_row)
@@ -150,6 +155,12 @@ class RulesDialog(QDialog):
                 i = self.scope_box.count() - 1
             self.scope_box.setCurrentIndex(i)
         self._load_scope()
+        try:
+            self._store()  # read the form once, so values are compared in the same form later
+        except RulesError:
+            pass
+        self._last = dump_rules(self.rules)  # the rules as last tried or saved
+        self._tried = False  # rules tried and not saved since the dialog opened
 
     # ----- scope --------------------------------------------------------------------
 
@@ -321,10 +332,22 @@ class RulesDialog(QDialog):
         checked.source = self.rules.source
         return checked
 
-    def apply(self) -> None:
+    def _pending(self) -> bool:
+        """The form differs from the rules last tried or saved."""
+        try:
+            self._store()
+        except RulesError:
+            return True
+        return dump_rules(self.rules) != self._last
+
+    def try_rules(self) -> bool:
         rules = self._validated()
-        if rules is not None:
-            self.applied.emit(rules)
+        if rules is None:
+            return False
+        self._last = dump_rules(self.rules)
+        self._tried = True
+        self.tried.emit(rules)
+        return True
 
     def save(self) -> None:
         rules = self._validated()
@@ -336,5 +359,37 @@ class RulesDialog(QDialog):
             QMessageBox.warning(self, "Audit rules", f"Could not save.\n\n{exc}")
             return
         self.rules.source = rules.source
-        self.applied.emit(rules)
-        self.close()
+        self._last = dump_rules(self.rules)
+        self._tried = False
+        self.saved.emit(rules)
+        self.accept()
+
+    def reject(self) -> None:
+        if self._confirm_close():
+            super().reject()
+
+    def _confirm_close(self) -> bool:
+        pending = self._pending()
+        if not pending and not self._tried:
+            return True
+        box = QMessageBox(QMessageBox.Question, "Audit rules",
+                          f"These rule changes are not saved to {self.path.name}.", parent=self)
+        box.setInformativeText("Save them to the rules file, keep using them until you close the program, "
+                               "or discard them.")
+        save = box.addButton("Save to rules file", QMessageBox.AcceptRole)
+        keep = box.addButton("Keep for this session", QMessageBox.ActionRole)
+        discard = box.addButton("Discard", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(keep)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save:
+            self.save()
+            return False  # save() closes the dialog when it succeeds
+        if clicked is keep:
+            return self.try_rules() if pending else True
+        if clicked is discard:
+            if self._tried:
+                self.discarded.emit()
+            return True
+        return False
