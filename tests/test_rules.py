@@ -426,3 +426,33 @@ def test_require_counts_untagged_audio_as_the_condition_language():
 def test_relative_library_folder_is_an_error():
     with pytest.raises(RulesError, match="full folder path"):
         parse_rules('[libraries."media/anime".checks]\naudio_codec = "low"\n')
+
+
+def test_missing_third_language_is_medium_but_the_dual_audio_dub_stays_high():
+    langs = ["eng", "fre", "ger"]
+    files = [ep(n, [audio(lang, default=lang == "eng") for lang in langs]) for n in (1, 2, 3, 4)]
+    files[2].streams = [s for s in files[2].streams if s.language != "ger"]
+    files[3].streams = [s for s in files[3].streams if s.language != "fre"]
+    got = sorted((d.file[-7:], d.rule, d.priority) for d in audit_group(group_of(*files), STANDARD).differences)
+    assert got == [("E03.mkv", "missing_audio_additional", "medium"), ("E04.mkv", "missing_audio", "high")]
+
+
+def test_untagged_main_track_and_tagged_track_are_both_main():
+    files = [ep(n, [audio("und", default=True)]) for n in (1, 2, 3)] + [ep(n, [audio("eng")]) for n in (4, 5)]
+    files += [ep(6, [audio("eng", channels=1)])]
+    for f in files[3:]:
+        f.streams[1].channels = f.streams[1].channels or 2
+    rules = {d.rule for d in audit_group(group_of(*files), STANDARD).differences}
+    assert "channels_fewer_dub" not in rules
+
+
+def test_1280x960_counts_as_1080p_class():
+    from continuity_ledger.application.audit import resolution_tier
+    assert resolution_tier("1280x960") == "1080p"
+    assert resolution_tier("1280x720") == "720p"
+    assert resolution_tier("720x480") == "SD"
+
+
+def test_audio_requirement_counts_untagged_as_the_required_language():
+    rules = parse_rules('[[require]]\naudio = "eng"\npriority = "medium"\n')
+    assert rules.global_.require[0].untagged == "eng"

@@ -70,6 +70,10 @@ _CHECK_LIST = [
           "critical", "critical"),
     Check("missing_audio", "missing_track", "Missing audio track",
           "An audio track the rest of the season has is missing.", "high", "high", ("ignore_commentary",)),
+    Check("missing_audio_additional", "missing_track", "Missing additional audio language",
+          "A third or later audio language (for example one of several foreign dubs) is missing. The main "
+          "language and the second one (the dub of a dual-audio season) stay missing_audio.", "high", "medium",
+          ("ignore_commentary", "untagged_as_one")),
     Check("missing_audio_show", "missing_in_show", "Missing audio across the show",
           "An audio language most episodes of the show have is missing.", "high", "high"),
     Check("missing_audio_show_partial", "missing_in_show", "Missing audio only part of the show has",
@@ -233,7 +237,7 @@ _GROUP_LIST = [
 GROUP_SETTINGS: dict[str, Setting] = {s.name: s for s in _GROUP_LIST}
 
 # Checks kept for Specials / extras in "audio" mode.
-AUDIO_CHECKS = frozenset({"missing_audio", "audio_untagged", "extra_audio", "audio_default", "unreadable",
+AUDIO_CHECKS = frozenset({"missing_audio", "missing_audio_additional", "audio_untagged", "extra_audio", "audio_default", "unreadable",
                           "pref_missing_audio", "pref_untagged_audio", "pref_default"})
 # Checks folded into one "different release" line.
 RELEASE_CHECKS = frozenset({"audio_codec", "subtitle_codec", "video_codec", "video_resolution",
@@ -657,6 +661,8 @@ class _Parser:
             untagged = _language(untagged, lambda m: self.error(m, keys + ["untagged"]))
         elif match:
             untagged = when.split(":", 1)[1]  # untagged audio counts as the condition's language
+        elif track == "audio":
+            untagged = language  # an untagged track is most likely the required language
         return Requirement(track, language, when, priority, untagged)
 
 

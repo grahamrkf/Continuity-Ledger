@@ -146,11 +146,28 @@ def resolution_tier(value: str) -> str:
     width, height = size
     if width >= 3000 or height >= 1800:
         return "2160p"
-    if width >= 1700 or height >= 1000:
+    if width >= 1700 or height >= 900:
         return "1080p"
     if width >= 1100 or height >= 650:
         return "720p"
     return "SD"
+
+
+def _main_audio_track(files, compared, track_groups, counted) -> str | None:
+    candidates = [tg for tg in track_groups["audio"] if counted(tg.id) and tg.role == "main"]
+    if not candidates:
+        return None
+    holders = {tg.id: sum(1 for m in files if tg.id in compared[m.relative_path]) for tg in candidates}
+    most = max(holders.values())
+    top = [tg.id for tg in candidates if holders[tg.id] == most]
+    if len(top) > 1:
+        defaults = Counter(k for m in files for k, st in compared[m.relative_path].items()
+                           if k in top and st.default)
+        if defaults:
+            key, count = defaults.most_common(1)[0]
+            if count * 2 > len(files):
+                return key
+    return top[0]
 
 
 def _channel_rule(baseline: str, actual: str, main_track: bool) -> str:
@@ -273,6 +290,31 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
     def diff(media: MediaFile, kind: str, subject: str, baseline: str, actual: str) -> None:
         audit.differences.append(Difference(group.key, media.relative_path, kind, subject, baseline, actual))
 
+    # The group's main audio track: the main-role track most files have; among equally common ones,
+    # the one most files mark as default (when most agree), else the first. A missing track or a
+    # channel drop there matters more than on a dub. With untagged_as_one, untagged (und) and
+    # tagged main tracks count as the same track.
+    main_audio = _main_audio_track(files, compared, track_groups, counted)
+    untagged_same = eq("untagged_as_one")
+
+    def is_main(key: str) -> bool:
+        if main_audio is None or key == main_audio:
+            return key == main_audio or main_audio is None
+        k1, l1, r1, o1 = key.split(":")
+        _, l2, r2, o2 = main_audio.split(":")
+        return untagged_same and "und" in (l1, l2) and r1 == r2 == "main" and o1 == o2 == "1"
+
+    # The second audio language (the dub of a dual-audio season) still matters; a third or later
+    # language (a set of foreign dubs) is "additional".
+    others = [tg.id for tg in track_groups["audio"]
+              if counted(tg.id) and tg.role == "main" and tg.ordinal == 1 and not is_main(tg.id)]
+    secondary = others[0] if others else None
+
+    def missing_audio(media: MediaFile, key: str, subject: str, expected: str, actual: str) -> None:
+        diff(media, "missing_track", subject, expected, actual)
+        if key.startswith("audio:") and actual == "missing" and not is_main(key) and key != secondary:
+            audit.differences[-1].rule = "missing_audio_additional"
+
     # Track presence and order, against the baseline layout.
     if baseline_layout is not None:
         reference = baseline_file or next(p for p, t in file_layouts.items() if t == baseline_layout)
@@ -285,8 +327,8 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
             for key in base_ids:
                 if key not in ids and key not in deferred and not any(compatible(key, k, True) for k in ids):
                     expected = "present, additional" if sub_rank.get(key, 0) > 0 else "present"
-                    diff(media, "missing_track", f"{key.split(':')[0]} {labels[key]}", expected,
-                         _swap_text(key, [k for k in ids if k not in base_ids]))
+                    missing_audio(media, key, f"{key.split(':')[0]} {labels[key]}", expected,
+                                  _swap_text(key, [k for k in ids if k not in base_ids]))
             for key in ids:
                 if key not in base_ids and key not in deferred and not any(compatible(key, k) for k in base_ids):
                     diff(media, "extra_track", f"{key.split(':')[0]} {labels[key]}", "absent", "present")
@@ -318,7 +360,7 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                     has = media.relative_path in holders
                     if len(holders) * 2 > n and not has:
                         if not any(compatible(tg.id, k, True) for k in compared[media.relative_path]):
-                            diff(media, "missing_track", subject, expected, "missing")
+                            missing_audio(media, tg.id, subject, expected, "missing")
                     elif len(holders) * 2 < n and has:
                         if not any(compatible(tg.id, k) for k in common):
                             diff(media, "extra_track", subject, f"absent in {n - len(holders)} of {n}", "present")
@@ -340,12 +382,6 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                 continue
             diff(media, "default_differs", f"{kind} default", expected, actual)
 
-    # Codec and channels within each track group. The group's main audio track is the one most
-    # files mark as default (else the most common): a channel drop there matters more than on a dub.
-    default_counts = Counter(k for m in files for k, st in compared[m.relative_path].items()
-                             if k.startswith("audio:") and st.default)
-    main_audio = (default_counts.most_common(1)[0][0] if default_counts
-                  else next((tg.id for tg in track_groups["audio"] if counted(tg.id)), None))
     if options.compare_codecs:
         for kind in TRACK_TYPES:
             for tg in track_groups[kind]:
@@ -385,7 +421,7 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                         diff(media, "codec_differs", f"{kind} {tg.label} codec", shown,
                              stream_of[path].codec or "unknown")
                 if channel_expected is not None and not eq("channels_when_same_language") and kind == "audio":
-                    main_track = tg.id == main_audio
+                    main_track = is_main(tg.id)
                     shown = next(_channels(stream_of[p]) for p, v in channel_values.items() if v == channel_expected)
                     if baseline_file in stream_of:
                         shown = _channels(stream_of[baseline_file])
