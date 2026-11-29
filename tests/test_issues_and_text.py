@@ -65,10 +65,10 @@ def test_small_untitled_subtitle_is_signs():
     assert (full.role, signs.role, signs.role_source) == ("main", "signs", "size")
 
 
-def test_short_file_is_critical():
+def test_short_file_is_high():
     files = [ep(n) for n in range(1, 5)]
     for f in files:
         f.duration = 1400.0
     files[2].duration = 300.0
     [issue] = issues_for(files)
-    assert (issue.priority, issue.kind) == ("critical", "duration_short")
+    assert (issue.priority, issue.kind) == ("high", "duration_short")

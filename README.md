@@ -63,19 +63,19 @@ Audit one show or season first; whole libraries take a while on the first run. P
 
 Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
 
-Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped by default; add `--include-extras` to audit them too.
+Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped by default when they sit next to a movie or a show's season folders; add `--include-extras` to audit them too. A folder with one of those names directly in a library (for example a collection of shorts) is scanned as normal.
 
 ### Reading the report
 
 - **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
 
 The spreadsheet is meant for reading. The JSON report has every detail, untruncated, for other tools (and later Ledgarr); the CSV files keep one value per column.
-- **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline; the Status column says `ok`, `≠ n` (n differences) or `no baseline`. Seasons are banded alternately.
-- **Issues:** one row per difference: missing or extra track, different default, different order, codec, channels or video property.
+- **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline; the Status column gives the file's highest priority and number of issues (`high 2`), or `ok`. Seasons are banded alternately.
+- **Issues:** sorted by priority (critical, high, medium, low). Consecutive episodes with the same difference are one row (`S01E03 to S01E07`; missing episode numbers are listed or counted). Missing audio is also checked across a whole show, so a dub that stops partway through is reported, and the show's most recent undubbed episodes are ranked low with a note.
 - **Tracks:** every track of every file, including files with dozens of subtitle tracks.
 - **Legend:** what the symbols mean.
 
-The baseline is the most common track layout in the group, unless `--reference` names a file. When no layout is clearly most common, the group is marked `no baseline` and its layouts are listed instead of guessed. Untagged (`und`) tracks are treated like any other language.
+The baseline is the most common track layout in the group, unless `--reference` names a file. When no layout is clearly most common, each track is compared on its own: a track most files have is expected, a track few files have is extra. Untagged (`und`) tracks are treated like any other language.
 
 ## Status
 

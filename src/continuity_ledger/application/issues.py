@@ -14,6 +14,7 @@ from continuity_ledger.domain.models import AuditResult, Difference, GroupAudit
 
 PRIORITIES = ("critical", "high", "medium", "low")
 LATEST_NOTE = "the season's most recent episodes (for example not dubbed yet)"
+SHOW_LATEST_NOTE = "the show's most recent episodes; the dub may not exist yet"
 
 
 def _channel_count(text: str) -> int | None:
@@ -30,8 +31,12 @@ def _channel_count(text: str) -> int | None:
 
 def priority_of(diff: Difference) -> str:
     kind, subject = diff.kind, diff.subject
-    if kind in ("unreadable", "duration_short"):
+    if kind == "unreadable":
         return "critical"
+    if kind == "duration_short":
+        return "high"
+    if kind == "missing_in_show":
+        return "low" if diff.actual.startswith("missing, recent") else "high"
     if kind == "missing_track":
         if subject.startswith("audio "):
             return "high"
@@ -85,7 +90,10 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
             probe = Difference(audit.group.key, "", kind, subject, baseline, actual)
             level = priority_of(probe)
             note = ""
-            if kind == "missing_track" and run[-1] == last and len(run) >= 2 and run[0] > 0:
+            if kind == "missing_in_show" and level == "low":
+                note = SHOW_LATEST_NOTE
+            elif (kind == "missing_track" and subject.startswith("audio ") and run[-1] == last
+                  and len(run) >= 2 and run[0] > 0):
                 level, note = "low", LATEST_NOTE
             issues.append(Issue(
                 level, audit.group.key, audit.group.show, audit.group.season, kind, subject, baseline,

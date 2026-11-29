@@ -37,7 +37,7 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
     assert rows["S01E04"]["Status"] == "low 1"
     issues = list(wb["Issues"].iter_rows(min_row=2, values_only=True))
     assert [(r[0], r[3], r[5]) for r in issues] == [
-        ("high", "S01E03", "missing track"),
+        ("high", "S01E03", "missing audio track"),
         ("low", "S01E04", "different default"),
     ]
     assert (out / "csv" / "issues.csv").exists()

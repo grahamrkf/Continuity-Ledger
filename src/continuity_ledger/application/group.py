@@ -20,6 +20,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 
 from continuity_ledger.domain.models import MediaFile, MediaGroup
+from continuity_ledger.domain.sorting import natural_key
 
 SEASON_PATTERN = re.compile(r"^(season[ ._-]*\d+|s\d{1,3}|specials?)$", re.IGNORECASE)
 
@@ -43,7 +44,7 @@ def group_files(
         group.files.append(media)
 
     if mode == "root":
-        for media in files:
+        for media in sorted(files, key=lambda m: natural_key(m.relative_path)):
             add(root_name, root_name, "", "root", media)
         return list(groups.values())
 
@@ -51,7 +52,8 @@ def group_files(
     for media in files:
         by_folder[_parts(media)].append(media)
 
-    for folder, members in sorted(by_folder.items()):
+    for folder, members in sorted(by_folder.items(), key=lambda item: [natural_key(p) for p in item[0]]):
+        members = sorted(members, key=lambda m: natural_key(m.name))
         season_index = None
         if mode == "auto":
             for i in range(len(folder) - 1, -1, -1):
@@ -80,7 +82,7 @@ def group_files(
         else:
             leftovers.extend(members)
 
-    for media in leftovers:
+    for media in sorted(leftovers, key=lambda m: natural_key(m.relative_path)):
         add(f"{root_name} (single files)", root_name, "", "singles", media)
 
-    return sorted(groups.values(), key=lambda g: g.key.casefold())
+    return sorted(groups.values(), key=lambda g: natural_key(g.key))

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from continuity_ledger import __version__
 from continuity_ledger.application.audit import AuditOptions, audit_scan
-from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, EXTRAS_DIRS, ScanOptions, scan
+from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, scan
 from continuity_ledger.infrastructure import ffprobe
 from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, default_cache_path
 from continuity_ledger.reports.text import summary_lines, write_csv, write_json
@@ -94,7 +94,8 @@ def _run_scan(args: argparse.Namespace):
         raise SystemExit(2)
     options = ScanOptions(
         extensions=frozenset("." + e.strip().lstrip(".").casefold() for e in args.extensions.split(",") if e.strip()),
-        exclude_dirs=frozenset(args.exclude_dir) | (frozenset() if args.include_extras else EXTRAS_DIRS),
+        exclude_dirs=frozenset(args.exclude_dir),
+        skip_extras=not args.include_extras,
         min_size_mb=args.min_size,
         workers=args.workers,
         limit=args.limit,
@@ -108,6 +109,12 @@ def _run_scan(args: argparse.Namespace):
     if not args.quiet:
         print(f"Scanned {len(result.files)} files ({result.probed} probed, {result.cached} from cache, "
               f"{len(result.unreadable)} unreadable).", file=sys.stderr)
+        if result.retried:
+            print(f"{result.retried} files needed a second ffprobe attempt.", file=sys.stderr)
+        if result.skipped_extras:
+            shown = ", ".join(result.skipped_extras[:5]) + (" ..." if len(result.skipped_extras) > 5 else "")
+            print(f"Skipped {len(result.skipped_extras)} extras folders ({shown}). "
+                  "Use --include-extras to scan them.", file=sys.stderr)
     return result
 
 

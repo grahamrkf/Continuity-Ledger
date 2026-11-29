@@ -6,7 +6,8 @@ ever reported as *different from the baseline*, never as wrong.
 
 from __future__ import annotations
 
-from collections import Counter
+import re
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from statistics import median
 
@@ -78,7 +79,9 @@ def _channels(stream: Stream) -> str:
     return f"{stream.channels}ch" if stream.channels else "unknown"
 
 
-def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
+def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = frozenset()) -> GroupAudit:
+    """Compare the files of one group. Track groups in ``deferred`` are checked across the
+    whole show instead (see ``show_audio_differences``), so their presence is not compared here."""
     files = group.files
     track_groups, assignments = match_group(files)
     labels = _labels(track_groups)
@@ -105,6 +108,8 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
             if top is not None:
                 baseline_layout = top
                 source = "majority"
+            elif len(files) >= 3:
+                source = "tracks"  # no common layout: compare each track group's presence instead
 
     audit = GroupAudit(group, track_groups, assignments, dict(layouts.most_common()),
                        source, baseline_layout)
@@ -124,10 +129,10 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
             if file_layouts[media.relative_path] == baseline_layout:
                 continue
             for key in base_ids:
-                if key not in ids:
+                if key not in ids and key not in deferred:
                     diff(media, "missing_track", f"{key.split(':')[0]} {labels[key]}", "present", "missing")
             for key in ids:
-                if key not in base_ids:
+                if key not in base_ids and key not in deferred:
                     diff(media, "extra_track", f"{key.split(':')[0]} {labels[key]}", "absent", "present")
             for kind in TRACK_TYPES:
                 common_base = [k for k in base_ids if k in ids and k.startswith(kind + ":")]
@@ -135,6 +140,22 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
                 if common_base != common_file:
                     diff(media, "order_differs", f"{kind} order",
                          ", ".join(labels[k] for k in common_base), ", ".join(labels[k] for k in common_file))
+    elif source == "tracks":
+        # Every file has its own mix of tracks. A track most files have is expected;
+        # a track only a few files have is extra. Exactly half is not reported.
+        n = len(files)
+        for kind in TRACK_TYPES:
+            for tg in track_groups[kind]:
+                if tg.id in deferred:
+                    continue
+                holders = {m.relative_path for m in files if tg.id in assignments[m.relative_path]}
+                subject = f"{kind} {tg.label}"
+                for media in files:
+                    has = media.relative_path in holders
+                    if len(holders) * 2 > n and not has:
+                        diff(media, "missing_track", subject, f"present in {len(holders)} of {n}", "missing")
+                    elif len(holders) * 2 < n and has:
+                        diff(media, "extra_track", subject, f"absent in {n - len(holders)} of {n}", "present")
 
     # Default tracks, against the group's clear majority.
     for kind in TRACK_TYPES:
@@ -181,19 +202,41 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
                 if values[media.relative_path] != expected:
                     diff(media, "video_differs", f"video {name}", expected, values[media.relative_path])
 
-    # Much shorter than the rest of the group (possible truncated file).
+    # Much shorter than the rest of the group (possible truncated file). Only in groups whose
+    # files are normally about the same length: not specials, and not shows made of segments.
     durations = sorted(m.duration for m in files if m.duration)
-    if len(durations) >= 3:
+    if len(durations) >= 3 and not is_specials(group.season):
         typical = median(durations)
-        for media in files:
-            if media.duration and media.duration < typical * SHORT_DURATION_RATIO:
-                diff(media, "duration_short", "duration", _minutes(typical), _minutes(media.duration))
+        short = [d for d in durations if d < typical * SHORT_DURATION_RATIO]
+        rest = [d for d in durations if d >= typical * SHORT_DURATION_RATIO]
+        similar = sum(1 for d in rest if abs(d - typical) <= typical * SIMILAR_DURATION)
+        # A few short files in a group of evenly long files; many short files means the
+        # show simply has episodes of different lengths.
+        if len(short) <= max(1, len(durations) * SHORT_SHARE) and similar >= len(rest) * SIMILAR_SHARE:
+            for media in files:
+                if media.duration and media.duration < typical * SHORT_DURATION_RATIO:
+                    diff(media, "duration_short", "duration", _minutes(typical), _minutes(media.duration))
 
     _file_facts(audit, labels)
     return audit
 
 
-SHORT_DURATION_RATIO = 0.6
+SHORT_DURATION_RATIO = 0.6  # under 60% of the group's median length
+SIMILAR_DURATION = 0.15  # "about the same length": within 15% of the median ...
+SIMILAR_SHARE = 0.8  # ... for at least 80% of the other files
+SHORT_SHARE = 0.2  # and at most 20% of the files are short
+
+
+def season_number(season: str) -> int | None:
+    """0 for specials, the number in "Season 03" / "S03", None when there is none."""
+    if re.match(r"^specials?$", season.strip(), re.IGNORECASE):
+        return 0
+    match = re.search(r"\d+", season)
+    return int(match.group()) if match else None
+
+
+def is_specials(season: str) -> bool:
+    return season_number(season) == 0 if season else False
 
 
 def _minutes(seconds: float) -> str:
@@ -216,15 +259,85 @@ def _file_facts(audit: GroupAudit, labels: dict[str, str]) -> None:
                     f"tag {stream.language}", f'title "{stream.title}"'))
 
 
+DUB_TAIL_SHARE = 0.75  # the show's latest episodes: a final stretch where at least 75% lack the track
+RECENT = "missing, recent episodes"
+
+
+def _main_audio(media: MediaFile) -> set[str]:
+    return {s.language for s in media.streams_of("audio") if s.role == "main"}
+
+
+def _tail_start(missing: set[int], n: int) -> int | None:
+    """Start of the final stretch of episodes that mostly lack a track, or None."""
+    best, count = None, 0
+    for j in range(n - 1, -1, -1):
+        if j in missing:
+            count += 1
+            if count >= 2 and count >= (n - j) * DUB_TAIL_SHARE:
+                best = j
+    return best
+
+
+def show_audio_differences(groups: list[MediaGroup]) -> tuple[dict[str, set[str]], dict[str, list[Difference]]]:
+    """Audio languages checked across a whole show rather than per season.
+
+    For each show (the season folders under one show folder, specials left out), an audio
+    language that most episodes have is expected in every episode. Episodes without it are
+    reported; when they are the show's latest episodes (a dub that has not caught up yet)
+    they are marked as such and ranked low. Seasons where most episodes lack the language
+    are then not reported backwards as having an "extra" track.
+
+    Returns the track group ids handled this way per group key, and the differences per group key.
+    """
+    by_show: dict[str, list[MediaGroup]] = defaultdict(list)
+    for g in groups:
+        number = season_number(g.season) if g.how == "season" else None
+        if number:
+            by_show[g.key.rsplit("/", 1)[0]].append(g)
+    deferred: dict[str, set[str]] = defaultdict(set)
+    found: dict[str, list[Difference]] = defaultdict(list)
+    for seasons in by_show.values():
+        seasons.sort(key=lambda g: season_number(g.season) or 0)
+        episodes = [(g, m) for g in seasons for m in g.files]
+        n = len(episodes)
+        if n < 3:
+            continue
+        languages = [_main_audio(m) for _, m in episodes]
+        counts = Counter(lang for langs in languages for lang in langs)
+        for lang, count in counts.items():
+            if count * 2 <= n:
+                continue
+            key = f"audio:{lang}:main:1"
+            for g in seasons:
+                deferred[g.key].add(key)
+            missing = {i for i, langs in enumerate(languages) if lang not in langs}
+            tail = _tail_start(missing, n)
+            baseline = f"show: {count} of {n} episodes"
+            for i in sorted(missing):
+                g, media = episodes[i]
+                actual = RECENT if tail is not None and i >= tail else "missing"
+                found[g.key].append(Difference(g.key, media.relative_path, "missing_in_show",
+                                               f"audio {lang}", baseline, actual))
+    return deferred, found
+
+
 def audit_scan(scan: ScanResult, options: AuditOptions | None = None) -> AuditResult:
     options = options or AuditOptions()
     parts = [p for p in scan.root.replace("\\", "/").split("/") if p]
     root_name = parts[-1] if parts else scan.root
     root_parent = parts[-2] if len(parts) > 1 else None
     groups = group_files(scan.readable, root_name, options.grouping, root_parent)
+    deferred, show_diffs = show_audio_differences(groups) if options.grouping == "auto" else ({}, {})
+    audits = []
+    for g in groups:
+        audit = audit_group(g, options, deferred.get(g.key, set()))
+        if audit.baseline_source != "inventory":
+            audit.differences.extend(show_diffs.get(g.key, []))
+        audits.append(audit)
     return AuditResult(
         root=scan.root,
-        groups=[audit_group(g, options) for g in groups],
+        groups=audits,
         unreadable=scan.unreadable,
-        meta={"grouping": options.grouping, "reference": options.reference},
+        meta={"grouping": options.grouping, "reference": options.reference,
+              "skipped_extras": list(getattr(scan, "skipped_extras", []))},
     )

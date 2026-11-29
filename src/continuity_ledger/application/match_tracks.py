@@ -4,7 +4,9 @@ Identity is (type, language, role, ordinal). The ordinal separates repeated
 tracks with the same language and role inside one file (for example an
 English 5.1 and an English 2.0 track): the first is #1, the second #2.
 Codec, channels and default/forced flags are never part of identity; they
-are compared afterwards.
+are compared afterwards. External subtitle files get their own identity
+(role suffix ``+ext``), so an ``Episode.en.srt`` next to a file with an
+embedded English subtitle is not mistaken for a second embedded track.
 
 This is deliberately simple and deterministic (algorithm version 1).
 """
@@ -20,8 +22,12 @@ ALGORITHM_VERSION = 1
 TRACK_TYPES = ("audio", "subtitle")
 
 
+def track_role(stream: Stream) -> str:
+    return f"{stream.role}+ext" if stream.external else stream.role
+
+
 def track_key(stream: Stream, ordinal: int) -> str:
-    return f"{stream.type}:{stream.language}:{stream.role}:{ordinal}"
+    return f"{stream.type}:{stream.language}:{track_role(stream)}:{ordinal}"
 
 
 def assign_file(media: MediaFile) -> dict[str, Stream]:
@@ -30,8 +36,9 @@ def assign_file(media: MediaFile) -> dict[str, Stream]:
     for kind in TRACK_TYPES:
         seen: dict[tuple[str, str], int] = defaultdict(int)
         for stream in media.streams_of(kind):
-            seen[(stream.language, stream.role)] += 1
-            out[track_key(stream, seen[(stream.language, stream.role)])] = stream
+            role = track_role(stream)
+            seen[(stream.language, role)] += 1
+            out[track_key(stream, seen[(stream.language, role)])] = stream
     return out
 
 

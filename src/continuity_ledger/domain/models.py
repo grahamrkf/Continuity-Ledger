@@ -106,7 +106,8 @@ class TrackGroup:
 
     @property
     def label(self) -> str:
-        role = "" if self.role == "main" else f" {self.role}"
+        role = self.role.replace("main+ext", "ext").replace("+ext", " ext")
+        role = "" if role == "main" else f" {role}"
         ordinal = "" if self.ordinal == 1 else f" #{self.ordinal}"
         return f"{self.language}{role}{ordinal}"
 

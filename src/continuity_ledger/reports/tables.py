@@ -238,7 +238,28 @@ KIND_TEXT = {
     "channels_differs": "different channels", "video_differs": "different video",
     "duration_short": "much shorter than the rest", "unreadable": "cannot be read",
     "language_from_title": "language read from title", "language_title_conflict": "tag and title disagree",
+    "missing_in_show": "missing audio track",
 }
+
+_EPISODE = re.compile(r"^S(\d+)E(\d+)(?:-?E(\d+))?", re.IGNORECASE)
+
+
+def episode_range(labels: list[str]) -> str:
+    """"S01E03 to S01E07" for a run of files. When episode numbers are skipped inside the
+    run (files not on disk), list them instead, or say how many of the range are included."""
+    if len(labels) == 1:
+        return labels[0]
+    first, last = labels[0], labels[-1]
+    numbers = [_EPISODE.match(x) for x in labels]
+    if all(numbers) and len({m.group(1) for m in numbers}) == 1:
+        start, end = int(numbers[0].group(2)), int(numbers[-1].group(3) or numbers[-1].group(2))
+        span = end - start + 1
+        covered = sum(int(m.group(3) or m.group(2)) - int(m.group(2)) + 1 for m in numbers)
+        if span != covered:
+            if len(labels) <= 6:
+                return f"{first}, " + ", ".join("E" + m.group(2) for m in numbers[1:])
+            return f"{first} to {last} ({covered} of {span} episodes)"
+    return f"{first} to {last}"
 
 
 @dataclass
@@ -256,7 +277,7 @@ def issue_summary_table(result: AuditResult) -> IssueSheet:
         Column("count", "Files", 6, "number"),
         Column("what", "What", 26),
         Column("subject", "Track / property", 24),
-        Column("baseline", "Season has", 22),
+        Column("baseline", "Expected", 22),
         Column("actual", "These files", 26),
         Column("note", "Note", 44),
     ])
@@ -268,9 +289,7 @@ def issue_summary_table(result: AuditResult) -> IssueSheet:
         for media, name in zip(audit.group.files, names):
             labels[media.relative_path] = name.split(" - ", 1)[0] if " - " in name else name
     for issue in build_issues(result):
-        first = labels.get(issue.files[0], issue.files[0].replace("\\", "/").rsplit("/", 1)[-1])
-        last = labels.get(issue.files[-1], "")
-        episodes = first if issue.count == 1 else f"{first} – {last}"
+        episodes = episode_range([labels.get(f, f.replace("\\", "/").rsplit("/", 1)[-1]) for f in issue.files])
         table.rows.append([
             issue.priority, display_show(issue.show) if issue.show else issue.group, issue.season, episodes,
             issue.count, KIND_TEXT.get(issue.kind, issue.kind), issue.subject, issue.baseline, issue.actual,

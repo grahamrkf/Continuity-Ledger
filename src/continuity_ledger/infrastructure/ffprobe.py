@@ -178,10 +178,23 @@ def _frames(tags: dict[str, Any]) -> int | None:
 
 
 SIGNS_RATIO = 0.35  # a same-language subtitle with under 35% of the events of the largest is signs/songs
+SIGNS_MAX_EVENTS = 150  # ... but only if it is also small in absolute terms
+SIGNS_EVENTS_PER_MINUTE = 3  # long files (films) may have a few more sign events
 
 
-def infer_signs(streams: list[Stream]) -> None:
-    """Among untitled same-language subtitle tracks, mark a much smaller one as signs/songs."""
+def signs_limit(duration: float | None) -> int:
+    """Most events a signs/songs track is expected to have for a file of this length."""
+    minutes = (duration or 0) / 60
+    return max(SIGNS_MAX_EVENTS, int(minutes * SIGNS_EVENTS_PER_MINUTE))
+
+
+def infer_signs(streams: list[Stream], duration: float | None = None) -> None:
+    """Among untitled same-language subtitle tracks, mark a much smaller one as signs/songs.
+
+    Both conditions must hold: under SIGNS_RATIO of the largest track, and no more events
+    than a signs track usually has (a full subtitle with fewer lines than a heavily
+    formatted one is still a full subtitle)."""
+    limit = signs_limit(duration)
     by_language: dict[str, list[Stream]] = {}
     for s in streams:
         if s.type == "subtitle" and s.role == "main":
@@ -193,7 +206,7 @@ def infer_signs(streams: list[Stream]) -> None:
         if largest < 50:
             continue
         for t in tracks:
-            if (t.frames or 0) < largest * SIGNS_RATIO:
+            if (t.frames or 0) < largest * SIGNS_RATIO and (t.frames or 0) <= limit:
                 t.role = "signs"
                 t.role_source = "size"
 
@@ -205,5 +218,5 @@ def parse_probe(data: dict[str, Any], media: MediaFile) -> MediaFile:
     media.duration = _float(fmt.get("duration"))
     media.bitrate = _int(fmt.get("bit_rate"))
     media.streams = [parse_stream(s) for s in data.get("streams") or [] if isinstance(s, dict)]
-    infer_signs(media.streams)
+    infer_signs(media.streams, media.duration)
     return media
