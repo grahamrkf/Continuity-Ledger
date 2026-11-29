@@ -40,6 +40,7 @@ Thumbs.db
 *.xlsx
 *.xls
 *.csv
-reports/
-scans/
+/reports/
+/scans/
 !tests/fixtures/**
+/.cache/
