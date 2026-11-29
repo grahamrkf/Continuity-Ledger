@@ -6,6 +6,13 @@ Continuity Ledger scans a media library, groups episodes by show and season, and
 
 It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Radarr, Docker, or any online service.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-dark.png">
+  <img src="docs/images/gui-light.png" alt="The Continuity Ledger GUI showing a demo anime season where three episodes are missing the English audio track that the rest of the show has" width="100%">
+</picture>
+
+<sub>The desktop GUI with its built-in demo catalog (<code>--demo</code>, invented shows): three episodes of a season lack the English audio track the rest of the show has.</sub>
+
 ## Downloads
 
 Every [release](https://github.com/grahamrkf/Continuity-Ledger/releases) has these files. Pick one; each holds the full CLI.
@@ -88,6 +95,8 @@ python3 -m venv ~/.venvs/ledger-gui && ~/.venvs/ledger-gui/bin/pip install PySid
 ```
 
 Run the tests with `python3 -m pytest` (needs `python3-pytest`; the GUI tests also need PySide6 and pytest-qt). Build the release files with `python3 tools/build_pyz.py` (the `.pyz`) and `python3 tools/build_bundle.py` (the AppImage on Linux, the zip on Windows; see the script for what it needs). The release workflow builds and tests all of them for every pull request and attaches them to a draft release for a version tag.
+
+The screenshots at the top of this page come from the demo catalog; `QT_SCALE_FACTOR=2 xvfb-run -a -s "-screen 0 3000x1800x24" python3 tools/screenshot_gui.py` renders them again into `docs/images/`.
 
 ## Desktop GUI
 
