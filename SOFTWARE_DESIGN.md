@@ -265,7 +265,7 @@ Editing commands require explicit arguments (target files, tracks and an output 
 
 - Linux first. Other desktop platforms can follow; avoid Linux-only assumptions in the core and the GUI.
 
-**Downloads.** The CLI is always available as its own download: a single `.pyz` that needs only Python 3.11+ and ffprobe, and never needs the GUI. The GUI is a separate download, `continuity-ledger-gui.pyz`, the same file for Linux, Windows and macOS. Qt cannot be packed inside a `.pyz` (it is native code, different per system and about 100 MB), so on first start the GUI offers to download it once into a private folder; it can also use a Qt that is already installed. After that the GUI needs no network. Linux is the first supported platform; Windows and macOS are expected to work and get tested later.
+**Downloads.** The CLI is always available as its own download: a single `.pyz` that needs only Python 3.11+ and ffprobe, and never needs the GUI. The GUI is a separate download, `continuity-ledger-gui.pyz`, the same file for Linux, Windows and macOS. Qt cannot be packed inside a `.pyz` (it is native code, different per system and about 100 MB), so on first start the GUI offers to download it once into a private folder; it can also use a Qt that is already installed. After that the GUI needs no network. For computers without network, or to skip the download, each release also has a per-platform zip with the GUI `.pyz` and Qt already included. Linux is the first supported platform; Windows and macOS are expected to work and get tested later.
 
 - Works headless (CLI and reports) as well as on a desktop (GUI).
 - Scans of large libraries (thousands of files) are practical: probe results are cached and unchanged files are not re-probed.
