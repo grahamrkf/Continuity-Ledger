@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS files (
     streams TEXT,                        -- parsed streams at scan time, JSON list
     UNIQUE (library_id, relative_path));
 CREATE INDEX IF NOT EXISTS files_changed ON files (last_changed);
+CREATE TABLE IF NOT EXISTS library_settings (
+    library_id INTEGER PRIMARY KEY REFERENCES libraries(id),
+    settings TEXT NOT NULL,              -- scan settings used for this library, JSON
+    updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scans (
     id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id),
     scope TEXT NOT NULL, started TEXT NOT NULL, finished TEXT NOT NULL,
@@ -74,21 +78,37 @@ def _inside(path: str, root: str) -> bool:
 
 
 class Catalog:
-    def __init__(self, path: str | os.PathLike[str], create: bool = True):
+    def __init__(self, path: str | os.PathLike[str], create: bool = True, readonly: bool = False):
+        """``readonly`` opens an existing catalog without ever writing to it (SQLite ``mode=ro``),
+        for viewers such as the GUI, so a copied catalog is never changed by looking at it."""
         self.path = Path(path).expanduser()
-        if not create and not self.path.exists():
+        if (readonly or not create) and not self.path.exists():
             raise CatalogError(f"catalog {self.path} does not exist")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.readonly = readonly
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(self.path), check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        self._db.executescript(SCHEMA)
-        self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
-                         (str(SCHEMA_VERSION),))
-        version = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
+        if readonly:
+            uri = self.path.resolve().as_uri() + "?mode=ro"
+            try:
+                self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
+                self._db.row_factory = sqlite3.Row
+                row = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            except sqlite3.DatabaseError as exc:
+                raise CatalogError(f"{self.path} is not a Continuity Ledger catalog ({exc})") from None
+            if row is None:
+                raise CatalogError(f"{self.path} is not a Continuity Ledger catalog (no schema version)")
+            version = row[0]
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(str(self.path), check_same_thread=False)
+            self._db.row_factory = sqlite3.Row
+            self._db.executescript(SCHEMA)
+            self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
+                             (str(SCHEMA_VERSION),))
+            version = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
         if int(version) > SCHEMA_VERSION:
             raise CatalogError(f"{self.path} was written by a newer version (schema {version})")
-        self._db.commit()
+        if not readonly:
+            self._db.commit()
         self._library: tuple[int, str] | None = None  # (id, root) of the library being scanned
         self._probes: dict[str, tuple[str | None, dict[str, Any]]] = {}
         self._index: dict[str, sqlite3.Row] = {}  # relative path -> file row (without probe data)
@@ -127,6 +147,7 @@ class Catalog:
                     self._db.execute(
                         "UPDATE scans SET library_id = ?, scope = CASE scope WHEN '' THEN ? ELSE ? || '/' || scope END"
                         " WHERE library_id = ?", (lib_id, prefix, prefix, child["id"]))
+                    self._db.execute("DELETE FROM library_settings WHERE library_id = ?", (child["id"],))
                     self._db.execute("DELETE FROM libraries WHERE id = ?", (child["id"],))
                 self._db.commit()
             found = (lib_id, path, "")
@@ -135,6 +156,24 @@ class Catalog:
             "SELECT id, relative_path, size, mtime, status, sidecars, last_changed FROM files"
             " WHERE library_id = ?", (found[0],))}
         return found
+
+    # ----- scan settings per library ---------------------------------------------
+
+    def scan_settings(self, library_id: int) -> dict[str, Any] | None:
+        """The scan settings stored for a library, or None (also for catalogs from before 0.2)."""
+        try:
+            row = self._db.execute("SELECT settings FROM library_settings WHERE library_id = ?",
+                                   (library_id,)).fetchone()
+        except sqlite3.OperationalError:  # an older catalog opened read-only has no such table
+            return None
+        return json.loads(row[0]) if row else None
+
+    def set_scan_settings(self, library_id: int, settings: dict[str, Any]) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO library_settings (library_id, settings, updated) VALUES (?, ?, ?)"
+                             " ON CONFLICT(library_id) DO UPDATE SET settings = excluded.settings,"
+                             " updated = excluded.updated", (library_id, json.dumps(settings, sort_keys=True), now()))
+            self._db.commit()
 
     # ----- probe cache protocol, used by scan() ----------------------------------
 

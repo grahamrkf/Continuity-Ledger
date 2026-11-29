@@ -12,10 +12,14 @@ requires-python = ">=3.11"
 dependencies = ["openpyxl>=3.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "pytest-qt>=4"]
+gui = ["PySide6-Essentials>=6.5"]
 
 [project.scripts]
 continuity-ledger = "continuity_ledger.cli.main:main"
+
+[project.gui-scripts]
+continuity-ledger-gui = "continuity_ledger.gui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

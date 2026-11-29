@@ -51,6 +51,7 @@ class ScanResult:
     seen: int = 0  # files scanned, including any not kept in ``files``
     retried: int = 0  # files that failed once and were probed again
     skipped_extras: list[str] = field(default_factory=list)  # extras folders left out, relative to the root
+    cancelled: bool = False  # stopped early by ``cancel``; files not reached were not looked at
 
     @property
     def readable(self) -> list[MediaFile]:
@@ -118,6 +119,7 @@ def scan(
     on_file: Callable[[MediaFile], None] | None = None,
     keep_files: bool = True,
     listing: Callable[[int, int], None] | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> ScanResult:
     """Probe every file under ``root``. ``on_file`` is called for each file as soon as it is
     done (for example to store it in a catalog). With ``keep_files=False`` only unreadable
@@ -168,6 +170,10 @@ def scan(
 
     with ThreadPoolExecutor(max_workers=max(1, options.workers)) as pool:
         for done, (media, from_cache) in enumerate(pool.map(probe_one, paths), 1):
+            if cancel is not None and cancel():
+                result.cancelled = True
+                pool.shutdown(wait=True, cancel_futures=True)
+                break
             if on_file is not None:
                 on_file(media)
             if keep_files or media.probe_error is not None:

@@ -18,12 +18,14 @@ from continuity_ledger.application.rules import (
     CHECKS, DEFAULT_PRESET, EQUIVALENCES, GROUP_SETTINGS, PRESETS, SUMMARIES, TOLERANCES, RuleSet, RulesError,
     default_rules_path, load_rules, preset_rules,
 )
-from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, ScanResult, scan
+from continuity_ledger.application.scan_settings import (
+    ScanSettings, ScanSettingsError, library_targets, scan_into_catalog,
+)
+from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanResult, scan
 from continuity_ledger.domain.models import AuditResult
 from continuity_ledger.infrastructure import ffprobe
 from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, default_cache_path
-from continuity_ledger.infrastructure.catalog import Catalog, CatalogError, ChainCache
-from continuity_ledger.infrastructure.catalog import now as catalog_now
+from continuity_ledger.infrastructure.catalog import Catalog, CatalogError
 from continuity_ledger.reports.text import summary_lines, write_catalog_json, write_csv, write_json
 from continuity_ledger.cli.progress import Progress
 
@@ -32,23 +34,26 @@ def _add_scan_args(p: argparse.ArgumentParser, root_optional: bool = False) -> N
     if root_optional:
         p.add_argument("root", type=Path, nargs="?",
                        help="library root, show, season folder, or a single file "
-                            "(with --offline: optional, defaults to every library in the catalog)")
+                            "(optional with --catalog: scan re-scans every library in it, audit --offline audits them)")
     else:
         p.add_argument("root", type=Path, help="library root, show, season folder, or a single file")
     p.add_argument("--catalog", type=Path, metavar="PATH",
                    help="library catalog (SQLite) to update with this scan; created if missing")
-    p.add_argument("--exclude-dir", action="append", default=[], metavar="NAME",
-                   help="skip folders with this name (repeatable)")
-    p.add_argument("--extensions", default=",".join(sorted(DEFAULT_EXTENSIONS)),
-                   help="comma-separated video extensions")
-    p.add_argument("--include-extras", action="store_true",
+    p.add_argument("--exclude-dir", action="append", default=None, metavar="NAME",
+                   help="skip folders with this name (repeatable). With --catalog, scan options are stored "
+                        "for the library and reused by later scans; an option given here updates them")
+    p.add_argument("--extensions", default=None,
+                   help=f"comma-separated video extensions (default {','.join(sorted(e.lstrip('.') for e in DEFAULT_EXTENSIONS))})")
+    p.add_argument("--include-extras", action=argparse.BooleanOptionalAction, default=None,
                    help="also scan extras folders (Featurettes, Trailers, Extras, Other, ...), skipped by default")
-    p.add_argument("--no-external-subs", action="store_true",
+    p.add_argument("--no-external-subs", dest="external_subs", action="store_const", const=False, default=None,
                    help="ignore subtitle files next to the videos (Episode.en.srt, ...)")
-    p.add_argument("--min-size", type=float, default=0, metavar="MB", help="ignore smaller files")
+    p.add_argument("--external-subs", dest="external_subs", action="store_const", const=True,
+                   help="include subtitle files next to the videos again (the default)")
+    p.add_argument("--min-size", type=float, default=None, metavar="MB", help="ignore smaller files")
     p.add_argument("--limit", type=int, default=None, metavar="N",
                    help="stop after N files (useful for quick tests)")
-    p.add_argument("--workers", type=int, default=4, help="parallel ffprobe processes (default 4)")
+    p.add_argument("--workers", type=int, default=None, help="parallel ffprobe processes (default 4)")
     p.add_argument("--cache", type=Path, default=None, metavar="PATH",
                    help=f"probe cache file (default {default_cache_path()})")
     p.add_argument("--no-cache", action="store_true", help="do not read or write the probe cache")
@@ -103,7 +108,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="allow writing reports inside the scanned folder")
 
     p_scan = sub.add_parser("scan", help="probe files and fill the cache, without a report")
-    _add_scan_args(p_scan)
+    _add_scan_args(p_scan, root_optional=True)
+    p_scan.add_argument("--library", action="append", metavar="NAME",
+                        help="with --catalog and no folder: re-scan only this library (name or root; repeatable)")
 
     p_export = sub.add_parser("export", help="write a catalog's raw file data as JSON (no grouping or flags)")
     p_export.add_argument("--catalog", type=Path, required=True, metavar="PATH", help="library catalog")
@@ -127,6 +134,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _scan_changes(args: argparse.Namespace) -> dict:
+    """Scan options given on the command line (None = not given, keep the stored value)."""
+    ext = args.extensions
+    return {
+        "exclude_dirs": args.exclude_dir,
+        "extensions": [e.strip().lstrip(".") for e in ext.split(",") if e.strip()] if ext else None,
+        "include_extras": args.include_extras,
+        "external_subs": args.external_subs,
+        "min_size_mb": args.min_size,
+        "workers": args.workers,
+    }
+
+
 def _run_scan(args: argparse.Namespace, keep_files: bool = True):
     if not ffprobe.ffprobe_path():
         print("Error: ffprobe was not found. Install FFmpeg (it includes ffprobe).", file=sys.stderr)
@@ -135,45 +155,27 @@ def _run_scan(args: argparse.Namespace, keep_files: bool = True):
     if not root.exists():
         print(f"Error: {root} does not exist.", file=sys.stderr)
         raise SystemExit(2)
-    options = ScanOptions(
-        extensions=frozenset("." + e.strip().lstrip(".").casefold() for e in args.extensions.split(",") if e.strip()),
-        exclude_dirs=frozenset(args.exclude_dir),
-        skip_extras=not args.include_extras,
-        min_size_mb=args.min_size,
-        workers=args.workers,
-        limit=args.limit,
-        sidecars=not args.no_external_subs,
-    )
-    cache = NullCache() if args.no_cache else ProbeCache(args.cache)
-    catalog = scope = None
+    progress = Progress(args.quiet)
     if args.catalog:
         try:
-            catalog = Catalog(args.catalog)
-            _, _, scope = catalog.open_library(root if root.is_dir() else root.parent)
-        except CatalogError as exc:
-            cache.close()
+            done = scan_into_catalog(args.catalog, root, _scan_changes(args), progress.probe, progress.listing,
+                                     cache_path=args.cache, no_cache=args.no_cache, limit=args.limit,
+                                     keep_files=keep_files)
+        except (CatalogError, ScanSettingsError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(2)
-        cache = ChainCache(catalog, cache)
-    started = catalog_now()
-    try:
-        if catalog is not None:
-            catalog.begin_scan()
-        progress = Progress(args.quiet)
-        result = scan(root, options, cache, progress.probe,
-                      on_file=catalog.record_file if catalog is not None else None, keep_files=keep_files,
-                      listing=progress.listing)
-        if catalog is not None:
-            progress.step("Updating the catalog")
-        if catalog is not None:
-            counts = catalog.finish_scan(scope, started, mark_missing=not args.limit)
-    finally:
-        cache.close()
-        if catalog is not None:
-            catalog.close()
-    if catalog is not None and not args.quiet:
-        print(f"Catalog {args.catalog}: {counts['added']} added, {counts['changed']} changed, "
-              f"{counts['missing']} now missing, {counts['unchanged']} unchanged.", file=sys.stderr)
+        result, counts = done.result, done.counts
+        if not args.quiet:
+            print(f"Catalog {args.catalog}: {counts['added']} added, {counts['changed']} changed, "
+                  f"{counts['missing']} now missing, {counts['unchanged']} unchanged.", file=sys.stderr)
+    else:
+        settings = ScanSettings().updated(_scan_changes(args))
+        cache = NullCache() if args.no_cache else ProbeCache(args.cache)
+        try:
+            result = scan(root, settings.options(args.limit), cache, progress.probe, keep_files=keep_files,
+                          listing=progress.listing)
+        finally:
+            cache.close()
     if not args.quiet:
         print(f"Scanned {result.seen} files ({result.probed} probed, {result.cached} from cache, "
               f"{len(result.unreadable)} unreadable).", file=sys.stderr)
@@ -328,6 +330,26 @@ def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    if args.root is None:
+        if not args.catalog:
+            print("Error: give the folder to scan, or --catalog PATH to re-scan its libraries.", file=sys.stderr)
+            return 2
+        try:
+            roots = library_targets(args.catalog, args.library)
+        except (CatalogError, ScanSettingsError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        for root in roots:
+            if not args.quiet:
+                print(f"Re-scanning {root}", file=sys.stderr)
+            args.root = Path(root)
+            result = _run_scan(args, keep_files=False)
+            for media in result.unreadable:
+                print(f"unreadable: {media.relative_path}: {media.probe_error}")
+        return 0
+    if args.library:
+        print("Error: --library is for re-scanning a catalog's libraries; leave out the folder.", file=sys.stderr)
+        return 2
     result = _run_scan(args, keep_files=False)  # only the catalog/cache need the data
     for media in result.unreadable:
         print(f"unreadable: {media.relative_path}: {media.probe_error}")
