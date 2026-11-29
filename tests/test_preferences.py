@@ -79,3 +79,19 @@ def test_bad_profiles_are_reported(tmp_path: Path):
     with pytest.raises(ProfileError):
         profile_from_prefer(" , ")
     assert profile_from_prefer("ja,en").primary == "jpn"
+
+
+def test_untagged_only_audio_is_low_and_other_language_is_high():
+    profile = profile_from_prefer("eng")
+    files = [ep(1, [audio("eng")]), ep(2, [audio("und")]), ep(3, [audio("dut")])]
+    result = run(files, ProfileSet(forced=profile))
+    assert list(result.groups[0].language_status.values()) == ["ok", "untagged", "no eng"]
+    prefs = {(i.priority, i.actual) for i in build_issues(result) if i.kind.startswith("pref_")}
+    assert prefs == {("low", "untagged audio"), ("high", "dut")}
+
+
+def test_expect_default_with_prefer():
+    profile = profile_from_prefer("jpn,eng", "jpn")
+    files = [ep(1, [audio("jpn", default=True), audio("eng")]), ep(2, [audio("jpn"), audio("eng", default=True)])]
+    prefs = [i for i in build_issues(run(files, ProfileSet(forced=profile))) if i.kind == "pref_default"]
+    assert [(i.priority, i.actual, i.count) for i in prefs] == [("medium", "eng", 1)]

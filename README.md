@@ -73,7 +73,7 @@ By default the audit is neutral. To also check files against the languages you p
 ./continuity-ledger audit /media/anime/Example\ Show --prefer jpn,eng --xlsx ~/reports/show.xlsx
 ```
 
-The first language must be present; the others are secondary. Each file gets a Language status (`dual`, `jpn only`, `eng only`, ...) and files lacking the first language are reported as high priority. For per-library settings, an expected default track, expected subtitles and per-show exceptions, copy `profiles.example.toml` to `~/.config/continuity-ledger/profiles.toml`; it is then used automatically (`--no-profiles` turns it off).
+The first language must be present; the others are secondary. Add `--expect-default eng` to also flag files where that language is not the default track. Each file gets a Language status (`dual`, `jpn only`, `eng only`, ...) and files lacking the first language are reported as high priority. For per-library settings, an expected default track, expected subtitles and per-show exceptions, copy `profiles.example.toml` to `~/.config/continuity-ledger/profiles.toml`; it is then used automatically (`--no-profiles` turns it off).
 
 ### Reading the report
 

@@ -34,7 +34,7 @@ def priority_of(diff: Difference) -> str:
     if kind == "unreadable":
         return "critical"
     if kind == "pref_missing_audio":
-        return "high"
+        return "low" if diff.actual == "untagged audio" else "high"
     if kind == "pref_default":
         return "medium"
     if kind == "pref_missing_subtitle":

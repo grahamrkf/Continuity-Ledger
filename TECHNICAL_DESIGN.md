@@ -200,13 +200,13 @@ Paths in reports are relative to the scan root by default; absolute paths are op
 
 ## 6d. Language profiles (optional)
 
-Off unless a profile applies. Profiles live in a TOML file (default `~/.config/continuity-ledger/profiles.toml`, or `--profiles PATH`; `profiles.example.toml` in the repository). `--prefer jpn,eng` defines one profile on the command line, `--profile NAME` applies one profile from the file to every file, and `--no-profiles` turns profiles off.
+Off unless a profile applies. Profiles live in a TOML file (default `~/.config/continuity-ledger/profiles.toml`, or `--profiles PATH`; `profiles.example.toml` in the repository). `--prefer jpn,eng` defines one profile on the command line (`--expect-default LANG` adds the default-track check), `--profile NAME` applies one profile from the file to every file, and `--no-profiles` turns profiles off.
 
 A profile has `primary` (required audio language), `secondary` (optional audio languages), `default` (optional expected default audio language), `subtitles` (optional expected subtitle languages) and `untagged` (optional language that untagged audio counts as). `[libraries]` maps folder prefixes to profiles (longest match wins). `[shows]` maps a show folder name, with or without its `[tvdb-...]` tag, to a profile name or field overrides, for example a different primary language for a show that is not originally Japanese.
 
-For each file the profile gives a **language status** from its main audio tracks: `dual` (primary and one secondary), `multi` (more than one secondary), `jpn only` (primary only), `eng only` (a secondary only), `no jpn` (neither), or `ok` for a profile without secondaries. Differences:
+For each file the profile gives a **language status** from its main audio tracks: `dual` (primary and one secondary), `multi` (more than one secondary), `jpn only` (primary only), `eng only` (a secondary only), `untagged` (only untagged audio, probably the primary language without a tag), `no jpn` (another language only), or `ok` for a profile without secondaries. Differences:
 
-- `pref_missing_audio` (high): the primary language is missing, for example English-only anime or a cartoon without English audio.
+- `pref_missing_audio` (high): the primary language is missing, for example English-only anime or a cartoon with only Dutch audio. Low when the only audio is untagged.
 - `pref_default` (medium): the expected default language is present but is not the default track.
 - `pref_missing_subtitle` (low): an expected subtitle language is missing.
 

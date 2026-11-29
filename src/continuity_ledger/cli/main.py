@@ -65,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--prefer", metavar="LANGS",
                          help="check audio languages: the first must be present, the rest are secondary "
                               "(e.g. --prefer eng, or --prefer jpn,eng for dual audio anime)")
+    p_audit.add_argument("--expect-default", metavar="LANG",
+                         help="with --prefer: also report files where LANG is present but not the default audio")
     p_audit.add_argument("--profile", metavar="NAME",
                          help="use this profile from the profiles file for every file")
     p_audit.add_argument("--profiles", type=Path, metavar="PATH",
@@ -143,7 +145,7 @@ def _profiles(args: argparse.Namespace) -> ProfileSet | None:
     if args.no_profiles:
         return None
     if args.prefer:
-        return ProfileSet(forced=profile_from_prefer(args.prefer))
+        return ProfileSet(forced=profile_from_prefer(args.prefer, args.expect_default))
     path = args.profiles or default_profiles_path()
     if not path.exists():
         if args.profiles or args.profile:

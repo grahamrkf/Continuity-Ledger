@@ -47,6 +47,7 @@ from pathlib import Path
 from continuity_ledger.domain.languages import normalize_language, same_language
 from continuity_ledger.domain.models import Difference, GroupAudit, MediaFile
 
+UNTAGGED = "und"
 FIELDS = ("primary", "secondary", "default", "subtitles", "untagged")
 
 
@@ -96,12 +97,14 @@ def make_profile(name: str, data: dict) -> Profile:
     )
 
 
-def profile_from_prefer(text: str) -> Profile:
-    """``--prefer jpn,eng``: the first language is primary, the rest are secondary."""
+def profile_from_prefer(text: str, default: str | None = None) -> Profile:
+    """``--prefer jpn,eng``: the first language is primary, the rest are secondary.
+    ``default`` (``--expect-default``) also checks which language is the default track."""
     codes = _codes(text)
     if not codes:
         raise ProfileError("--prefer needs at least one language, for example --prefer eng")
-    return Profile(name="--prefer", primary=codes[0], secondary=codes[1:])
+    return Profile(name="--prefer", primary=codes[0], secondary=codes[1:],
+                   default=normalize_language(default) if default else None)
 
 
 @dataclass
@@ -198,6 +201,8 @@ def language_status(media: MediaFile, profile: Profile) -> str:
         return f"{profile.primary} only" if profile.secondary else "ok"
     if present_secondary:
         return f"{present_secondary[0]} only"
+    if UNTAGGED in langs:
+        return "untagged"  # probably the primary language without a tag; not shown as a gap
     return f"no {profile.primary}"
 
 
@@ -217,7 +222,12 @@ def check_preferences(audit: GroupAudit, profiles: ProfileSet) -> None:
 
         langs = _audio_languages(media, profile)
         if not _has(langs, profile.primary):
-            actual = status if status.endswith(" only") else ("no audio" if not langs else ", ".join(langs))
+            if status == "untagged":
+                actual = "untagged audio"
+            elif status.endswith(" only"):
+                actual = status
+            else:
+                actual = "no audio" if not langs else ", ".join(langs)
             add("pref_missing_audio", f"audio {profile.primary}", f"profile {profile.name}", actual)
         if profile.default:
             defaults = [profile.untagged if s.language == "und" and profile.untagged else s.language
