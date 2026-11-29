@@ -27,8 +27,56 @@ Scan results and reports describe your library. Continuity Ledger writes them on
 
 ## Proposed stack
 
-Python core, Typer CLI, openpyxl reports, SQLite probe cache and sessions, FFprobe, MKVToolNix, optional MediaInfo and FFmpeg (stream copy only), and a PySide6 desktop GUI later. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+Python core, argparse CLI (no extra dependency), openpyxl reports, SQLite probe cache and sessions, FFprobe, MKVToolNix, optional MediaInfo and FFmpeg (stream copy only), and a PySide6 desktop GUI later. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+
+## Install
+
+Linux first. On Debian, Ubuntu or Linux Mint:
+
+```bash
+sudo apt install ffmpeg python3-openpyxl
+git clone https://github.com/grahamrkf/Continuity-Ledger.git
+cd Continuity-Ledger
+./continuity-ledger tools        # checks that ffprobe was found
+```
+
+No virtual environment is needed. Alternatively, `pip install .` installs a `continuity-ledger` command.
+
+## Usage
+
+Audit one show or season first; whole libraries take a while on the first run. Probe results are cached (in `~/.cache/continuity-ledger/`), so re-running on unchanged files is fast.
+
+```bash
+# One season, spreadsheet report
+./continuity-ledger audit "/media/anime/Example Show (2020)/Season 01" --xlsx ~/reports/example.xlsx
+
+# A whole show, all report formats
+./continuity-ledger audit "/media/anime/Example Show (2020)" \
+    --xlsx ~/reports/show.xlsx --csv ~/reports/show-csv --json ~/reports/show.json
+
+# Quick test on the first 50 files of a library
+./continuity-ledger audit /media/anime --limit 50 --xlsx ~/reports/sample.xlsx
+
+# Use a specific episode as the baseline for its season instead of the majority
+./continuity-ledger audit "/media/anime/Example Show (2020)" --reference S01E01 --xlsx ~/reports/show.xlsx
+```
+
+Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
+
+Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped by default when they sit next to a movie or a show's season folders; add `--include-extras` to audit them too. A folder with one of those names directly in a library (for example a collection of shorts) is scanned as normal.
+
+### Reading the report
+
+- **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
+
+The spreadsheet is meant for reading. The JSON report has every detail, untruncated, for other tools (and later Ledgarr); the CSV files keep one value per column.
+- **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline; the Status column gives the file's highest priority and number of issues (`high 2`), or `ok`. Seasons are banded alternately.
+- **Issues:** sorted by priority (critical, high, medium, low). Consecutive episodes with the same difference are one row (`S01E03 to S01E07`; missing episode numbers are listed or counted). Missing audio is also checked across a whole show, so a dub that stops partway through is reported, and the show's most recent undubbed episodes are ranked low with a note.
+- **Tracks:** every track of every file, including files with dozens of subtitle tracks.
+- **Legend:** what the symbols mean.
+
+The baseline is the most common track layout in the group, unless `--reference` names a file. When no layout is clearly most common, each track is compared on its own: a track most files have is expected, a track few files have is extra. Untagged (`und`) tracks are treated like any other language.
 
 ## Status
 
-Design stage. Linux is the first supported platform.
+Early development. The read-only audit CLI works; track editing and the desktop GUI come next.

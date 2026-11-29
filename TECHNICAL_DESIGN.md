@@ -18,7 +18,7 @@ Use a Python application core that is independent of presentation and invocation
              ┌────────────────┼────────────────┐
              ▼                ▼                ▼
        ┌───────────┐    ┌────────────┐   ┌──────────────┐
-       │ PySide6   │    │ Typer CLI  │   │ Future API   │
+       │ PySide6   │    │ CLI        │   │ Future API   │
        │ Desktop   │    │            │   │ / Ledgarr    │
        └───────────┘    └────────────┘   └──────────────┘
                               │
@@ -36,7 +36,7 @@ Do not make the core import GUI modules or depend on command-line output intende
 
 - **Language:** Python 3, with type hints.
 - **Desktop GUI:** PySide6 (Qt).
-- **CLI:** Typer.
+- **CLI:** argparse from the standard library, so the only Python dependency is openpyxl (installable from distribution packages without a virtual environment).
 - **Validation/models:** Pydantic or dataclasses, selected consistently.
 - **Local persistence:** SQLite, with a small migration mechanism.
 - **Media probing:** FFprobe as the primary structured probe; optional MediaInfo for supplemental fields.
@@ -155,9 +155,25 @@ For each group:
 3. Choose the **Baseline**:
    - With a reference file set for the group, use its layout.
    - Otherwise use the most common layout, if it covers clearly more files than the next most common (threshold configurable; default: strictly more than any other layout and at least 50% of the group).
-   - Otherwise record no baseline and report the distinct layouts with their file counts.
+   - Otherwise (3 or more files) compare **track presence** instead: a track group most files have is expected in every file, and one that fewer than half have is extra. Exactly half is not reported. With fewer files, record no baseline and report the distinct layouts with their file counts.
 4. Compare every file's layout with the baseline and emit **Difference** records: missing track group, extra track group, language differs, default/forced differs, order differs, channel layout differs, codec differs, video property differs, ambiguous match.
 5. Summarize per group: file count, distinct layouts and their counts, files with differences.
+
+Files in a group are ordered naturally (`E2` before `E15` before `E106`).
+
+**Show-wide audio coverage.** Season groups under the same show folder (specials left out) are also checked together for audio. An audio language that most of the show's episodes have is expected in every episode; episodes without it are reported as *missing audio track*, with the show-wide count as the expected value. Per-season presence checks for that language are skipped, so a season where most episodes lack it does not report the dubbed ones as having an extra track. When the missing episodes form the show's final stretch (at least 75% of the episodes from that point on lack it), they are ranked *low* with a note that the dub may not exist yet; earlier gaps stay *high*. An episode with untagged (`und`) audio where the show has a tagged language, or the reverse, is reported *low* as "untagged audio instead" rather than as a gap; the same applies within a season. Additional subtitle languages are ranked medium in every season. When comparing a tag with a title, `nob`/`nno` count as Norwegian.
+
+Additional per-file facts: a file much shorter than the group's median duration (under 60%; only in groups where at most 20% of files are short and at least 80% of the others are within 15% of the median, and never in specials), a track whose language was read from its title because the tag is missing, and a track whose tag and title name different languages.
+
+**Priorities.** Each difference gets a priority describing how likely it is to matter, not which value is correct: *critical* (unreadable), *high* (much shorter than the group, missing an audio track, the group's main subtitle track, or audio channels the group has), *medium* (codec, video, order, tag/title disagreement, missing additional subtitle languages, second tracks, signs, forced, SDH or external subtitles), *low* (default flags, extra tracks, language read from title). Consecutive files with the same difference are merged into one issue. A missing audio track affecting a run of files that reaches the end of the group (outside the show-wide check) is lowered to *low* with a note, since it usually means the newest episodes have not been released in that form yet (for example a dub that lags the original).
+
+**Language from title.** When a track has no language tag (`und`) and its title starts with a language name ("English", "Japanese (Original)"), that language is used for matching and shown in quotes (`"English"`). Nothing is changed in the file.
+
+**Signs/songs vs full subtitles.** Roles come from dispositions and titles; when several same-language subtitle tracks have no distinguishing title, the one with under 35% of the largest track's event count (from MKVToolNix `NUMBER_OF_FRAMES` statistics tags) is treated as signs/songs, but only if it is also small in absolute terms (at most 150 events, or 3 per minute for long files). A full subtitle with fewer lines than a heavily formatted one stays a full subtitle.
+
+**External subtitles.** Subtitle files next to a video with the same base name (`Episode.en.srt`, `Episode.eng.forced.srt`, `Episode.English.sdh.ass`) are added as external subtitle tracks (`--no-external-subs` turns this off). Text formats are counted by reading them. External tracks form their own track groups (`eng ext`), separate from embedded tracks of the same language and role.
+
+**Extras folders.** Folders named like Jellyfin/Plex extras (`Featurettes`, `Extras`, `Shorts`, `Other`, ...) are skipped only when they sit next to main content (video files or season folders). The same name directly in a library is treated as content. Skipped folders are listed after the scan. A file that ffprobe cannot read is tried once more before it is reported as unreadable.
 
 The audit is descriptive. It contains no language preferences and never marks a value as wrong in isolation, only as different from the baseline. Results are deterministic for identical inputs.
 
@@ -167,7 +183,7 @@ All reports are generated from the same audit result.
 
 **XLSX layout (openpyxl)**
 
-- **Files sheet:** one row per file for the whole scan. Leading columns: group, show, season, file name, relative path, container, duration, size, resolution, video codec, HDR, bit depth. Then, for each audio and subtitle track group in display order, short single-value columns: language, title, codec, channels (audio), flags (default/forced/commentary/HI as short symbols). A file without that track group leaves those cells empty.
+- **Files sheet (concise, for reading):** one row per file. Frozen columns: Status and a short Episode name (the file name minus the text every file in the group shares at the start and the bracketed release tags they share at the end; for season groups a redundant absolute number after `SxxEyy` is dropped). Then one Video cell (`1080p · hevc 10-bit · SDR`), one cell per audio track group (`jpn · aac · 2.0 · default`) and per subtitle track group (`eng · signs · ass`), length, size, and at the end show, season, full file name and relative path. A file without a track group shows a grey `—`. Groups are banded alternately. The XLSX is the human view; the JSON and CSV keep one value per field for processing.
 - **Issues sheet:** one row per Difference: group, file, kind, track group, baseline value, file value.
 - **Tracks sheet:** long format, one row per stream (file, type, index, language, title, codec, channels, flags, matched track group, match confidence). This holds files with very many subtitle tracks without widening the Files sheet.
 - **Summary sheet:** one row per group with its own column widths: file count, distinct layouts, files with differences, baseline source.

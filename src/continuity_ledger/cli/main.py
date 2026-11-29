@@ -1,0 +1,190 @@
+"""Command-line interface. Everything here is read-only for media."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from continuity_ledger import __version__
+from continuity_ledger.application.audit import AuditOptions, audit_scan
+from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, scan
+from continuity_ledger.infrastructure import ffprobe
+from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, default_cache_path
+from continuity_ledger.reports.text import summary_lines, write_csv, write_json
+from continuity_ledger.reports.xlsx import write_xlsx
+
+
+def _add_scan_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("root", type=Path, help="library root, show, season folder, or a single file")
+    p.add_argument("--exclude-dir", action="append", default=[], metavar="NAME",
+                   help="skip folders with this name (repeatable)")
+    p.add_argument("--extensions", default=",".join(sorted(DEFAULT_EXTENSIONS)),
+                   help="comma-separated video extensions")
+    p.add_argument("--include-extras", action="store_true",
+                   help="also scan extras folders (Featurettes, Trailers, Extras, Other, ...), skipped by default")
+    p.add_argument("--no-external-subs", action="store_true",
+                   help="ignore subtitle files next to the videos (Episode.en.srt, ...)")
+    p.add_argument("--min-size", type=float, default=0, metavar="MB", help="ignore smaller files")
+    p.add_argument("--limit", type=int, default=None, metavar="N",
+                   help="stop after N files (useful for quick tests)")
+    p.add_argument("--workers", type=int, default=4, help="parallel ffprobe processes (default 4)")
+    p.add_argument("--cache", type=Path, default=None, metavar="PATH",
+                   help=f"probe cache file (default {default_cache_path()})")
+    p.add_argument("--no-cache", action="store_true", help="do not read or write the probe cache")
+    p.add_argument("-q", "--quiet", action="store_true", help="no progress output")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="continuity-ledger",
+        description="Find inconsistencies between related video files. Media is only read, never changed.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_audit = sub.add_parser("audit", help="scan, group by show/season, and report differences")
+    _add_scan_args(p_audit)
+    p_audit.add_argument("--xlsx", type=Path, metavar="PATH", help="write an XLSX report")
+    p_audit.add_argument("--csv", type=Path, metavar="DIR", help="write CSV reports into this folder")
+    p_audit.add_argument("--json", type=Path, metavar="PATH", help="write a JSON report")
+    p_audit.add_argument("--grouping", choices=["auto", "folder", "root"], default="auto",
+                         help="auto: season folders, then folders with 2+ files (default); "
+                              "folder: every parent folder; root: one group")
+    p_audit.add_argument("--reference", metavar="TEXT",
+                         help="use the file whose name contains TEXT as the baseline of its group")
+    p_audit.add_argument("--audio-slots", type=int, default=4, help="audio track groups shown per row")
+    p_audit.add_argument("--sub-slots", type=int, default=4, help="subtitle track groups shown per row")
+    p_audit.add_argument("--no-codecs", action="store_true", help="do not compare codecs and channels")
+    p_audit.add_argument("--no-video", action="store_true", help="do not compare video properties")
+    p_audit.add_argument("--allow-output-in-root", action="store_true",
+                         help="allow writing reports inside the scanned folder")
+
+    p_scan = sub.add_parser("scan", help="probe files and fill the cache, without a report")
+    _add_scan_args(p_scan)
+
+    sub.add_parser("tools", help="show the external tools that were found")
+    return parser
+
+
+def _progress(quiet: bool):
+    if quiet or not sys.stderr.isatty():
+        return None
+
+    def report(done: int, total: int, name: str) -> None:
+        width = shutil.get_terminal_size((100, 20)).columns
+        text = f"[{done}/{total}] {name}"
+        sys.stderr.write("\r" + text[: width - 1].ljust(width - 1))
+        if done == total:
+            sys.stderr.write("\n")
+        sys.stderr.flush()
+
+    return report
+
+
+def _run_scan(args: argparse.Namespace):
+    if not ffprobe.ffprobe_path():
+        print("Error: ffprobe was not found. Install FFmpeg (it includes ffprobe).", file=sys.stderr)
+        raise SystemExit(2)
+    root = args.root.expanduser()
+    if not root.exists():
+        print(f"Error: {root} does not exist.", file=sys.stderr)
+        raise SystemExit(2)
+    options = ScanOptions(
+        extensions=frozenset("." + e.strip().lstrip(".").casefold() for e in args.extensions.split(",") if e.strip()),
+        exclude_dirs=frozenset(args.exclude_dir),
+        skip_extras=not args.include_extras,
+        min_size_mb=args.min_size,
+        workers=args.workers,
+        limit=args.limit,
+        sidecars=not args.no_external_subs,
+    )
+    cache = NullCache() if args.no_cache else ProbeCache(args.cache)
+    try:
+        result = scan(root, options, cache, _progress(args.quiet))
+    finally:
+        cache.close()
+    if not args.quiet:
+        print(f"Scanned {len(result.files)} files ({result.probed} probed, {result.cached} from cache, "
+              f"{len(result.unreadable)} unreadable).", file=sys.stderr)
+        if result.retried:
+            print(f"{result.retried} files needed a second ffprobe attempt.", file=sys.stderr)
+        if result.skipped_extras:
+            shown = ", ".join(result.skipped_extras[:5]) + (" ..." if len(result.skipped_extras) > 5 else "")
+            print(f"Skipped {len(result.skipped_extras)} extras folders ({shown}). "
+                  "Use --include-extras to scan them.", file=sys.stderr)
+    return result
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.expanduser().resolve().relative_to(root.expanduser().resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    outputs = [p for p in (args.xlsx, args.csv, args.json) if p is not None]
+    scan_dir = args.root if args.root.is_dir() else args.root.parent
+    if not args.allow_output_in_root:
+        for out in outputs:
+            if _inside(out, scan_dir):
+                print(f"Error: {out} is inside the scanned folder. Reports describe your library and "
+                      "should not be written next to the media. Choose another location, or pass "
+                      "--allow-output-in-root.", file=sys.stderr)
+                return 2
+    result = audit_scan(_run_scan(args), AuditOptions(
+        grouping=args.grouping, reference=args.reference,
+        compare_codecs=not args.no_codecs, compare_video=not args.no_video,
+    ))
+    result.meta["generated"] = datetime.now().isoformat(timespec="seconds")
+    for line in summary_lines(result):
+        print(line)
+    if args.xlsx:
+        print(f"XLSX report: {write_xlsx(result, args.xlsx, args.audio_slots, args.sub_slots)}")
+    if args.csv:
+        paths = write_csv(result, args.csv, args.audio_slots, args.sub_slots)
+        print(f"CSV reports: {', '.join(str(p) for p in paths)}")
+    if args.json:
+        print(f"JSON report: {write_json(result, args.json)}")
+    if not outputs:
+        print("No report written. Add --xlsx, --csv or --json to save one.")
+    return 0
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    result = _run_scan(args)
+    for media in result.unreadable:
+        print(f"unreadable: {media.relative_path}: {media.probe_error}")
+    return 0
+
+
+def cmd_tools(_: argparse.Namespace) -> int:
+    rows = [
+        ("ffprobe", ffprobe.ffprobe_path(), ffprobe.ffprobe_version(), "required"),
+        ("mkvmerge", shutil.which("mkvmerge"), None, "editing (later)"),
+        ("mkvpropedit", shutil.which("mkvpropedit"), None, "editing (later)"),
+        ("mediainfo", shutil.which("mediainfo"), None, "optional"),
+    ]
+    for name, path, version, role in rows:
+        status = path or "not found"
+        extra = f" (version {version})" if version else ""
+        print(f"{name:12} {role:16} {status}{extra}")
+    return 0 if rows[0][1] else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    handlers = {"audit": cmd_audit, "scan": cmd_scan, "tools": cmd_tools}
+    try:
+        return handlers[args.command](args)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
