@@ -228,3 +228,15 @@ def test_nav_collapse_menu_and_scrollbar_contrast(window):
     assert library.isExpanded() and not any(library.child(i).isExpanded() for i in range(library.childCount()))
     style = app.scrollbar_style(True)
     assert app.SCROLLBAR_COLORS["dark"][1] in style and "QScrollBar::handle" in style
+
+
+def test_ampersand_in_show_names_shows_in_menus(window):
+    from PySide6.QtWidgets import QMenu
+    from continuity_ledger.gui import app
+
+    menu = QMenu()
+    sub = menu.addMenu("Hide for now: Pebble & Pip")
+    sub.addAction("Collapse Pebble & Pip")
+    app._plain_text(menu)
+    assert menu.actions()[0].text() == "Hide for now: Pebble && Pip"  # "&&" displays as "&"
+    assert sub.actions()[0].text() == "Collapse Pebble && Pip"

@@ -512,6 +512,7 @@ class MainWindow(QMainWindow):
         menu.addAction("Collapse everything to shows", lambda: self.collapse_files(0))
         menu.addAction("Collapse everything to seasons", lambda: self.collapse_files(1))
         menu.addAction("Expand everything", self.files.expandAll)
+        _plain_text(menu)
         menu.exec(self.files.viewport().mapToGlobal(pos))
 
     def _issue_menu(self, pos) -> None:
@@ -524,6 +525,7 @@ class MainWindow(QMainWindow):
                 menu.addAction(f"Show {label} again", lambda: self.show_again(data[1]))
             menu.addAction("Show all hidden checks", lambda: self.set_hidden({}))
             menu.addAction("Hide checks…", self.choose_hidden)
+            _plain_text(menu)
             menu.exec(self.issues.viewport().mapToGlobal(pos))
             return
         issue = data
@@ -562,6 +564,7 @@ class MainWindow(QMainWindow):
             menu.addAction(f"Edit rules for {display_show(issue.show)}…",
                            lambda: self.edit_rules(f"show:{issue.show}"))
         menu.addAction("Edit rules…", lambda: self.edit_rules("global"))
+        _plain_text(menu)
         menu.exec(self.issues.viewport().mapToGlobal(pos))
 
     def _override(self, scope: str, check: str, level: str) -> None:
@@ -642,6 +645,7 @@ class MainWindow(QMainWindow):
         if not scope or scope[0] not in self.trees or (len(scope) > 1 and scope[1] == "unreadable"):
             menu = QMenu(self)
             self._nav_collapse_actions(menu, item)
+            _plain_text(menu)
             menu.exec(self.nav.viewport().mapToGlobal(pos))
             return
         tree = self.trees[scope[0]]
@@ -665,6 +669,7 @@ class MainWindow(QMainWindow):
             menu.addAction(f"Edit rules for {show.title}…", lambda: self.edit_rules(f"show:{show.name}"))
         menu.addSeparator()
         self._nav_collapse_actions(menu, item)
+        _plain_text(menu)
         menu.exec(self.nav.viewport().mapToGlobal(pos))
 
     def rescan(self, folder: str) -> None:
@@ -1024,6 +1029,14 @@ QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {hover}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 """
+
+
+def _plain_text(menu: QMenu) -> None:
+    """Show menu texts as written: a "&" in a show name ("Pebble & Pip") is not a shortcut marker."""
+    for action in menu.actions():
+        action.setText(action.text().replace("&", "&&"))
+        if action.menu() is not None:
+            _plain_text(action.menu())
 
 
 def _checks():
