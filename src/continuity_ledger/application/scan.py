@@ -90,7 +90,7 @@ def discover(root: Path, options: ScanOptions, skipped: list[str] | None = None,
                 continue
             if d.casefold() in extras and beside_content:
                 if skipped is not None:
-                    skipped.append(os.path.relpath(os.path.join(directory, d), root))
+                    skipped.append(os.path.relpath(os.path.join(directory, d), root).replace(os.sep, "/"))
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep, key=natural_key)

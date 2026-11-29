@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,19 +31,33 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
 
-  release:
-    # Only for version tags; creates a draft release that is published by hand.
-    if: startsWith(github.ref, 'refs/tags/v')
+  test-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python packages
+        run: python -m pip install openpyxl pytest PySide6-Essentials pytest-qt
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+  # ----- release files ---------------------------------------------------------------
+  # Built for every pull request too, so a broken package shows up before a tag.
+
+  pyz:
     needs: test
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           version=$(python -c "import sys; sys.path.insert(0, 'src'); import continuity_ledger as c; print(c.__version__)")
           test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
@@ -50,12 +65,154 @@ jobs:
         run: |
           python -m pip install build
           python -m build --outdir dist
-          python tools/build_pyz.py --out dist --checksums
+          python tools/build_pyz.py --out dist
       - name: Smoke test the .pyz without site packages
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
           python -S -I dist/continuity-ledger-*.pyz --version
           python -S -I dist/continuity-ledger-*.pyz tools
+          # Without Qt, the gui command explains what is missing instead of failing with a traceback.
+          ! python -S -I dist/continuity-ledger-*.pyz gui 2> gui.err
+          grep -q "needs Qt for Python" gui.err
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-pyz
+          path: dist/*
+          if-no-files-found: error
+
+  appimage:
+    needs: test
+    runs-on: ubuntu-24.04
+    # AlmaLinux 9 has glibc 2.34, the oldest the Qt wheels support, so the AppImage also runs on
+    # older systems (Ubuntu 22.04, Debian 12, RHEL 9 and newer).
+    container: almalinux:9
+    steps:
+      - name: Install build tools and the libraries Qt needs (they are bundled)
+        run: |
+          dnf install -y epel-release
+          dnf install -y --setopt=install_weak_deps=False git python3.11 python3.11-devel python3.11-pip \
+            binutils file findutils xz \
+            libxkbcommon libxkbcommon-x11 xcb-util-cursor xcb-util-image xcb-util-keysyms \
+            xcb-util-renderutil xcb-util-wm xcb-util libX11-xcb fontconfig freetype dbus-libs glib2 \
+            mesa-libEGL mesa-libGL xorg-x11-server-Xvfb xorg-x11-xauth
+      - uses: actions/checkout@v4
+      - name: Install Python packages
+        run: |
+          python3.11 -m venv /opt/venv
+          /opt/venv/bin/pip install --disable-pip-version-check -r packaging/requirements-bundle.txt
+      - name: Build the AppImage
+        run: /opt/venv/bin/python tools/build_bundle.py --out dist
+      - name: Smoke test
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          app=$(ls dist/*.AppImage)
+          chmod +x "$app"
+          "$app" --version
+          "$app" tools | tee tools.txt
+          grep -q "ffprobe .*/tools/ffprobe" tools.txt   # the bundled ffprobe is used
+          QT_QPA_PLATFORM=offscreen "$app" --self-test
+          QT_QPA_PLATFORM=xcb xvfb-run -a "$app" --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  appimage-check:
+    # The AppImage on plain systems: only the graphics libraries every desktop has are installed.
+    needs: appimage
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:12
+            setup: apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1
+          - image: ubuntu:22.04
+            setup: apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1
+          - image: fedora:latest
+            setup: dnf install -y mesa-libGL mesa-libEGL
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-appimage
+          path: dist
+      - name: Run it in ${{ matrix.image }}
+        run: |
+          chmod +x dist/*.AppImage
+          docker run --rm -v "$PWD/dist:/dist" -e APPIMAGE_EXTRACT_AND_RUN=1 -e QT_QPA_PLATFORM=offscreen \
+            ${{ matrix.image }} sh -euxc '${{ matrix.setup }} >/dev/null
+              app=$(ls /dist/*.AppImage)
+              "$app" tools
+              "$app" --self-test'
+      - name: Scan and audit test files with the AppImage
+        if: matrix.image == 'debian:12'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          show="lib/Invented Show (2001)/Season 01"
+          mkdir -p "$show"
+          for e in 1 2 3; do
+            ffmpeg -loglevel error -f lavfi -i testsrc=duration=1:size=320x240 -f lavfi -i sine=duration=1 \
+              -c:v mpeg4 -c:a aac "$show/Invented Show S01E0$e.mkv"
+          done
+          app=$(ls dist/*.AppImage)
+          "$app" scan lib --catalog out/library.sqlite -q
+          "$app" audit --catalog out/library.sqlite --offline --json out/report.json -q
+          python3 -c "import json; r = json.load(open('out/report.json')); assert r, r"
+
+  windows:
+    needs: test
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python packages
+        run: python -m pip install --disable-pip-version-check -r packaging/requirements-bundle.txt
+      - name: Build the portable zip
+        run: python tools/build_bundle.py --out dist
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist\*.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath smoke
+          $app = Get-ChildItem smoke -Directory | Select-Object -First 1
+          & "$($app.FullName)\continuity-ledger.exe" --version
+          if ($LASTEXITCODE) { exit 1 }
+          $tools = & "$($app.FullName)\continuity-ledger.exe" tools
+          $tools
+          if ($LASTEXITCODE -or -not ($tools -match 'tools\\ffprobe.exe')) { exit 1 }
+          $env:QT_QPA_PLATFORM = "windows"
+          & "$($app.FullName)\continuity-ledger.exe" gui --self-test
+          if ($LASTEXITCODE) { exit 1 }
+          $p = Start-Process "$($app.FullName)\continuity-ledger-gui.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode) { "GUI exe self-test failed: $($p.ExitCode)"; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    # Only for version tags; creates a draft release that is published by hand.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, test-windows, pyz, appimage, appimage-check, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: Release notes from the changelog
         run: |
           version="${GITHUB_REF_NAME#v}"

@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
-- **Desktop GUI (preview).** `python -m continuity_ledger.gui [CATALOG]` opens a catalog read-only: libraries, shows and seasons with their highest priority; files under show and season headers that hold the shared values, so rows show only what differs; issues grouped by priority; track details; rules preset and rules file. Needs PySide6 (`pip install continuity-ledger[gui]`). `--demo` opens a demo catalog with invented shows.
+Audit rules and the desktop GUI, with release files that need nothing installed. Still read-only: nothing in this release changes media files.
+
+- **Release files for the GUI.** A Linux **AppImage** (`continuity-ledger-gui-0.2.0-x86_64.AppImage`) and a portable **Windows zip** (`continuity-ledger-gui-0.2.0-windows-x64.zip`, no installer), each with Python, Qt and ffprobe (FFmpeg, LGPL build) included, so nothing needs installing. Both also hold the full CLI: run the AppImage with a CLI command (`… .AppImage scan /media/anime --catalog …`, or through a symlink named `continuity-ledger`), or use `continuity-ledger.exe` from the zip. The AppImage runs headless, so it also suits a server. Each release workflow run builds them on AlmaLinux 9 and Windows and checks them on Debian 12, Ubuntu 22.04, Fedora and Windows.
+- **`continuity-ledger gui`** opens the GUI from the `.pyz` or a pip install when Qt for Python is installed, and says how to get it when not. The `.pyz` itself still needs only Python and ffprobe.
+- **Bundled ffprobe first.** A packaged build uses its own ffprobe; `CONTINUITY_LEDGER_FFPROBE=PATH` picks another one anywhere. `tools` shows which one is used.
+- GUI: **File → Reload catalog** (Ctrl+Shift+R) reads the catalog again, for a catalog that a scan on the server has updated; `--version`; `--self-test` (loads the demo catalog without a window, for checking a build); an application icon.
+- Catalogs on Windows network paths (`\\server\share\library.sqlite`) open read-only in the GUI.
+- README: downloads, and how to scan on the server with the CLI while the GUI on a desktop reads its catalog.
+- **Desktop GUI.** `continuity-ledger-gui [CATALOG]` (or `python -m continuity_ledger.gui`) opens a catalog read-only: libraries, shows and seasons with their highest priority; files under show and season headers that hold the shared values, so rows show only what differs; issues grouped by priority; track details; rules preset and rules file. Needs PySide6 (`pip install continuity-ledger[gui]`) unless run from the AppImage or Windows zip. `--demo` opens a demo catalog with invented shows.
 - **Scan settings stored in the catalog.** Each library remembers its scan settings; `scan --catalog PATH` with no folder re-scans every library with them (`--library NAME` to pick some), and an option given for a scan updates them. Old catalogs gain the table on their next scan and stay readable by 0.1.
 - **Scanning from the GUI**: libraries and their scan settings, add a library, scan one or all with progress and Cancel, right-click to re-scan a show or season.
 - GUI: higher-contrast scroll bars in the light and dark themes; show names with "&" display correctly in menus; right-click collapse and expand in the file list (this season, all seasons of a show, everything to shows or seasons) and the library tree (all shows of a library). View menu: Collapse to shows (Ctrl+Shift+C), Collapse to seasons (Ctrl+Shift+S), Expand all (Ctrl+Shift+E).

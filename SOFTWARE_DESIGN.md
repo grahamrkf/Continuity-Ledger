@@ -1,7 +1,7 @@
 # Continuity Ledger — Software Design Document
 
 **Status:** Draft  
-**Version:** 0.4  
+**Version:** 0.5  
 **License:** MIT
 
 ## 1. Purpose
@@ -268,7 +268,7 @@ Editing commands require explicit arguments (target files, tracks and an output 
 
 - Linux first. Other desktop platforms can follow; avoid Linux-only assumptions in the core and the GUI.
 
-**Downloads.** The CLI is always available as its own download: a single `.pyz` that needs only Python 3.11+ and ffprobe, and never needs the GUI. The GUI is a separate download, `continuity-ledger-gui.pyz`, the same file for Linux, Windows and macOS. Qt cannot be packed inside a `.pyz` (it is native code, different per system and about 100 MB), so on first start the GUI offers to download it once into a private folder; it can also use a Qt that is already installed. After that the GUI needs no network. For computers without network, or to skip the download, each release also has a per-platform zip with the GUI `.pyz` and Qt already included. Linux is the first supported platform; Windows and macOS are expected to work and get tested later.
+**Downloads.** Changed in v0.5. Each release has, for everyone: a Linux AppImage and a portable Windows zip that hold the GUI and the CLI with Python, Qt and ffprobe included, so nothing needs installing and no network is used; and the CLI as a single `.pyz` that needs only Python 3.11+ and ffprobe from the system (it also opens the GUI when Qt for Python is installed), plus a wheel. The AppImage runs headless too, so the same file can scan on a server and show the catalog on a desktop. Linux is the main platform; the Windows build is tested in CI; macOS can use the `.pyz`. (v0.4 planned a GUI `.pyz` that downloads Qt on first start; it was replaced by these bundles.)
 
 - Works headless (CLI and reports) as well as on a desktop (GUI).
 - Scans of large libraries (thousands of files) are practical: probe results are cached and unchanged files are not re-probed.
@@ -276,7 +276,8 @@ Editing commands require explicit arguments (target files, tracks and an output 
 - Responsive UI while scans and operations run in background workers; cancellation where safe.
 - Clear progress and error reporting; one unreadable file never stops a scan.
 - Deterministic, testable comparison logic.
-- No network connection required, except the optional one-time Qt download for the GUI `.pyz`, which asks first.
+- No network connection required.
+- Scanning and viewing can be on different computers: the CLI scans where the media is and keeps the catalog current; the GUI opens that catalog, shared or copied, without media access, and never writes to it by viewing.
 - Accessible labels for icons and status indicators.
 
 ## 13. Success criteria
@@ -288,7 +289,7 @@ The read-only GUI is successful when a user can open a copied catalog on another
 ## 14. Release plan
 
 1. **Audit CLI (0.1.0, released):** scanning, probe cache, catalog, grouping, track matching, baselines and differences, XLSX/CSV/JSON reports.
-2. **Audit rules (proposed 0.2):** rule table, tolerances, equivalences, conditional language rules, presets, in the CLI first (section 5.7).
-3. **Desktop GUI, read-only (proposed 0.3):** open a catalog, navigation tree, file table with headers at each level, rules editor, issues by priority, details, live audits with reference files and profiles, comparison sets, export (section 5.6). Moved ahead of editing in v0.4 (confirmed), because it is useful on its own and needs no media access. The rules come first because the GUI's rules editor and issue list are built on them.
+2. **Audit rules and read-only desktop GUI (0.2.0):** rule table, tolerances, equivalences, conditional language rules, presets (section 5.7); the GUI's catalog view, navigation tree, file table with headers at each level, issues by priority, details, rules editor, hide for now, and scanning with stored scan settings (section 5.6); AppImage and portable Windows releases. Moved ahead of editing in v0.4 (confirmed), because it is useful on its own and needs no media access.
+3. **GUI completion (proposed 0.3):** reference files, language profiles and grouping changes in the GUI, comparison sets, export, the overview page and the session file (section 5.6).
 4. **Editing core:** operation plans, review output, metadata-only edits through MKVToolNix, then remux-based edits, from the CLI.
 5. **GUI editing:** edit queue, review screen and match correction in the GUI, over the editing core.

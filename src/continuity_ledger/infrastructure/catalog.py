@@ -26,6 +26,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import quote
 
 from continuity_ledger.domain.models import MediaFile, Stream
 from continuity_ledger.infrastructure import ffprobe
@@ -77,6 +78,18 @@ def _inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
+def readonly_uri(path: str | os.PathLike[str], windows: bool = os.name == "nt") -> str:
+    """SQLite URI that opens ``path`` read-only. SQLite refuses a host in a ``file:`` URI, so a
+    Windows network path (\\\\server\\share\\library.sqlite) becomes file:////server/share/…,
+    which SQLite passes on to Windows as \\\\server\\share\\…"""
+    text = os.fspath(path)
+    if windows:
+        text = text.replace("\\", "/")
+        if not text.startswith("/"):
+            text = "/" + text  # C:/Users/… becomes /C:/Users/…
+    return "file://" + quote(text, safe="/:") + "?mode=ro"
+
+
 class Catalog:
     def __init__(self, path: str | os.PathLike[str], create: bool = True, readonly: bool = False):
         """``readonly`` opens an existing catalog without ever writing to it (SQLite ``mode=ro``),
@@ -87,7 +100,7 @@ class Catalog:
         self.readonly = readonly
         self._lock = threading.Lock()
         if readonly:
-            uri = self.path.resolve().as_uri() + "?mode=ro"
+            uri = readonly_uri(self.path.resolve())
             try:
                 self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
                 self._db.row_factory = sqlite3.Row

@@ -131,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rules.add_argument("--check", action="store_true", help="only validate the rules file")
 
     sub.add_parser("tools", help="show the external tools that were found")
+
+    p_gui = sub.add_parser("gui", help="open the desktop GUI (needs Qt for Python, PySide6)",
+                           description="Open the desktop GUI. Options after 'gui' are the GUI's own; "
+                                       "see 'gui --help'.", add_help=False)
+    p_gui.add_argument("gui_args", nargs=argparse.REMAINDER)
     return parser
 
 
@@ -423,7 +428,23 @@ def cmd_tools(_: argparse.Namespace) -> int:
     return 0 if rows[0][1] else 1
 
 
+def cmd_gui(gui_args: list[str]) -> int:
+    try:
+        from continuity_ledger.gui.app import main as gui_main
+    except ImportError as exc:
+        print(f"Error: the GUI needs Qt for Python (PySide6), which was not found ({exc}).\n"
+              "Install it, for example:\n"
+              "  python3 -m venv ~/.venvs/ledger-gui && ~/.venvs/ledger-gui/bin/pip install PySide6-Essentials\n"
+              "  ~/.venvs/ledger-gui/bin/python3 continuity-ledger.pyz gui\n"
+              "or download the AppImage or Windows zip, which include Qt.", file=sys.stderr)
+        return 1
+    return gui_main(gui_args)
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["gui"]:  # everything after 'gui' belongs to the GUI's own parser
+        return cmd_gui(argv[1:])
     args = build_parser().parse_args(argv)
     handlers = {"audit": cmd_audit, "scan": cmd_scan, "export": cmd_export, "rules": cmd_rules,
                 "tools": cmd_tools}

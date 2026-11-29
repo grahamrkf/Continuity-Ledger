@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Continuity Ledger: rows of a ledger, one row out of line. -->
+  <rect x="16" y="16" width="224" height="224" rx="40" fill="#1f3b57"/>
+  <g fill="#cfe3f5">
+    <rect x="48" y="52" width="160" height="22" rx="6"/>
+    <rect x="48" y="90" width="160" height="22" rx="6"/>
+    <rect x="48" y="166" width="160" height="22" rx="6"/>
+  </g>
+  <rect x="72" y="128" width="136" height="22" rx="6" fill="#f2a33a"/>
+  <circle cx="52" cy="139" r="11" fill="#f2a33a"/>
+</svg>

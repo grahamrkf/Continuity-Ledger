@@ -8,6 +8,8 @@ dependency, openpyxl (with et_xmlfile). It runs with any Python 3.11+:
     python3 continuity-ledger-0.1.0.pyz audit ...
 
 ffprobe (from FFmpeg) is not bundled; install it with the system package manager.
+`continuity-ledger-<version>.pyz gui` opens the GUI when Qt for Python (PySide6) is installed;
+the AppImage and Windows zip (tools/build_bundle.py) include Qt and ffprobe.
 
 Usage: python3 tools/build_pyz.py [--out DIR] [--deps DIR]
   --deps DIR   use already-downloaded dependency packages instead of running pip
@@ -57,8 +59,9 @@ def build(out_dir: Path, deps: Path | None) -> Path:
             subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                             "--no-deps", "--only-binary=:all:", "--target", str(staging), *DEPENDENCIES],
                            check=True)
-        shutil.copytree(ROOT / "src" / "continuity_ledger", staging / "continuity_ledger",
-                        ignore=shutil.ignore_patterns("gui"))  # the CLI file never needs Qt
+        # The GUI code is included for "continuity-ledger gui"; it is only imported when asked
+        # for, and needs Qt for Python (PySide6) installed separately. The CLI never needs Qt.
+        shutil.copytree(ROOT / "src" / "continuity_ledger", staging / "continuity_ledger")
         shutil.copy(ROOT / "LICENSE", staging / "LICENSE")
         (staging / "__main__.py").write_text(MAIN)
         for junk in list(staging.rglob("__pycache__")) + list(staging.rglob("*.pyc")):

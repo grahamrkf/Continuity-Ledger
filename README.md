@@ -6,47 +6,74 @@ Continuity Ledger scans a media library, groups episodes by show and season, and
 
 It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Radarr, Docker, or any online service.
 
+## Downloads
+
+Every [release](https://github.com/grahamrkf/Continuity-Ledger/releases) has these files. Pick one; each holds the full CLI.
+
+| File | What it is | Needs |
+| --- | --- | --- |
+| `continuity-ledger-gui-0.2.0-x86_64.AppImage` | **Linux**: GUI and CLI in one file, with Qt and ffprobe included | Nothing else. 64-bit Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora, RHEL 9 or newer) |
+| `continuity-ledger-gui-0.2.0-windows-x64.zip` | **Windows**: portable GUI and CLI, with Qt and ffprobe included. Unzip and run; no installer | Nothing else. 64-bit Windows 10 or 11 |
+| `continuity-ledger-0.2.0.pyz` | **Any system**: the CLI as one Python file; also opens the GUI if Qt for Python is installed | Python 3.11+ and FFmpeg (ffprobe) |
+| `continuity_ledger-0.2.0-py3-none-any.whl` | Python package, for `pipx install` | Python 3.11+ and FFmpeg |
+
+`SHA256SUMS` lists a checksum for each file; check a download with `sha256sum -c SHA256SUMS --ignore-missing`.
+
+The AppImage and the Windows zip use the ffprobe they include, and `continuity-ledger tools` shows which one is in use. To use another ffprobe, set `CONTINUITY_LEDGER_FFPROBE` to its path.
+
 ## Quick start
 
-1. Install FFmpeg (it includes `ffprobe`) and make sure you have Python 3.11 or newer:
+**Linux, with the AppImage** (also fine on a headless server; the CLI never needs a display):
 
-   ```bash
-   sudo apt install ffmpeg python3        # Debian, Ubuntu, Linux Mint
-   brew install ffmpeg python             # macOS
-   winget install Gyan.FFmpeg             # Windows (and Python from python.org or the Microsoft Store)
-   ```
+```bash
+chmod +x continuity-ledger-gui-0.2.0-x86_64.AppImage
+./continuity-ledger-gui-0.2.0-x86_64.AppImage                  # opens the GUI
+./continuity-ledger-gui-0.2.0-x86_64.AppImage --demo           # the GUI with invented shows, to try it out
+./continuity-ledger-gui-0.2.0-x86_64.AppImage tools            # the CLI: any CLI command works
+```
 
-   Linux is what it's tested on; macOS and Windows should work but are untested so far.
+A symlink named `continuity-ledger` always runs the CLI, so it reads like an installed command:
 
-2. Download `continuity-ledger-0.1.0.pyz` from the [Releases](https://github.com/grahamrkf/Continuity-Ledger/releases) page and check that it finds ffprobe:
+```bash
+mkdir -p ~/.local/bin ~/Applications
+mv continuity-ledger-gui-0.2.0-x86_64.AppImage ~/Applications/
+ln -sf ~/Applications/continuity-ledger-gui-0.2.0-x86_64.AppImage ~/.local/bin/continuity-ledger
+continuity-ledger scan /media/anime --catalog ~/ledger/library.sqlite
+```
 
-   ```bash
-   chmod +x continuity-ledger-0.1.0.pyz
-   ./continuity-ledger-0.1.0.pyz tools
-   ```
+**Windows, with the zip:** unzip it anywhere and run `continuity-ledger-gui.exe`. The command line is `continuity-ledger.exe` in the same folder (`.\continuity-ledger.exe tools` in PowerShell). The programs are not signed, so the first start may show "Windows protected your PC"; choose *More info → Run anyway*.
 
-   On Windows, run it as `py continuity-ledger-0.1.0.pyz tools`.
+**Any system, with the `.pyz`:** install FFmpeg (it includes `ffprobe`) and Python 3.11 or newer, then:
 
-3. Audit one show or season and open the spreadsheet:
+```bash
+sudo apt install ffmpeg python3        # Debian, Ubuntu, Linux Mint
+brew install ffmpeg python             # macOS
+winget install Gyan.FFmpeg             # Windows (and Python from python.org or the Microsoft Store)
 
-   ```bash
-   ./continuity-ledger-0.1.0.pyz audit "/media/anime/Example Show (2020)" --xlsx ~/reports/example-show.xlsx
-   ```
+chmod +x continuity-ledger-0.2.0.pyz
+./continuity-ledger-0.2.0.pyz tools    # on Windows: py continuity-ledger-0.2.0.pyz tools
+```
 
-4. For whole libraries, scan once into a catalog, then audit from it as often as you like:
+Then audit one show or season and open the spreadsheet:
 
-   ```bash
-   ./continuity-ledger-0.1.0.pyz scan /media/anime --catalog ~/ledger/library.sqlite
-   ./continuity-ledger-0.1.0.pyz audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/anime.xlsx
-   ```
+```bash
+continuity-ledger audit "/media/anime/Example Show (2020)" --xlsx ~/reports/example-show.xlsx
+```
 
-The examples below write `continuity-ledger` for short; use the name of the file you downloaded (or rename it).
+For whole libraries, scan once into a catalog, then audit from it or open it in the GUI as often as you like:
+
+```bash
+continuity-ledger scan /media/anime --catalog ~/ledger/library.sqlite
+continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/anime.xlsx
+```
+
+The examples write `continuity-ledger` for short; use the name of the file you downloaded, or the symlink above. Linux is what it's tested on most; the Windows build is checked on every release; macOS should work with the `.pyz` but is untested.
 
 ## Install
 
-**Release file (recommended).** The `.pyz` is a single file that runs with any Python 3.11+. It includes its only Python dependency (openpyxl), so nothing else needs installing apart from FFmpeg. Check a download against `SHA256SUMS` on the release page with `sha256sum -c SHA256SUMS`.
+**Release files (recommended).** See [Downloads](#downloads). The AppImage and the Windows zip need nothing installed. The `.pyz` is a single file that runs with any Python 3.11+ and includes its only Python dependency (openpyxl); it needs FFmpeg from your system.
 
-**With pipx.** Each release also has a wheel: `pipx install continuity_ledger-0.1.0-py3-none-any.whl` gives you a `continuity-ledger` command.
+**With pipx.** `pipx install continuity_ledger-0.2.0-py3-none-any.whl` gives you a `continuity-ledger` command; `pipx install "continuity_ledger-0.2.0-py3-none-any.whl[gui]"` also installs Qt and a `continuity-ledger-gui` command.
 
 **From source (for development).**
 
@@ -55,35 +82,64 @@ sudo apt install ffmpeg python3-openpyxl   # openpyxl is only needed for --xlsx
 git clone https://github.com/grahamrkf/Continuity-Ledger.git
 cd Continuity-Ledger
 ./continuity-ledger tools
+# the GUI needs Qt for Python (about 100 MB), in its own environment so system Python stays untouched:
+python3 -m venv ~/.venvs/ledger-gui && ~/.venvs/ledger-gui/bin/pip install PySide6-Essentials openpyxl
+~/.venvs/ledger-gui/bin/python3 continuity-ledger-gui --demo
 ```
 
-Run the tests with `python3 -m pytest` (needs `python3-pytest`). Build the release file with `python3 tools/build_pyz.py`.
+Run the tests with `python3 -m pytest` (needs `python3-pytest`; the GUI tests also need PySide6 and pytest-qt). Build the release files with `python3 tools/build_pyz.py` (the `.pyz`) and `python3 tools/build_bundle.py` (the AppImage on Linux, the zip on Windows; see the script for what it needs). The release workflow builds and tests all of them for every pull request and attaches them to a draft release for a version tag.
 
-## Desktop GUI (preview)
+## Desktop GUI
 
-A read-only viewer for catalogs. It opens a catalog (also a copy on another computer, with no media access), audits it with your rules and shows:
+The GUI opens a catalog (also a copy on another computer, with no media access), audits it with your rules and shows:
 
 - a tree of libraries, shows and seasons, each marked with its highest priority;
 - the files under a header for each show and season. A header holds what every file below it shares, so each file row shows only what is different about it (`≠` and shading mark values that differ from the season). **Show all values** fills every cell;
 - the issues of what you selected, grouped by priority. Clicking an issue selects its files;
 - every track of the selected file, and why it was reported.
 
+Start it from the AppImage or `continuity-ledger-gui.exe` (see [Quick start](#quick-start)), with `continuity-ledger gui` from the `.pyz` or a pipx install (Qt for Python must be installed), or with `continuity-ledger-gui` from a source checkout. Give it a catalog to open (`continuity-ledger-gui ~/ledger/library.sqlite`) or `--demo`; otherwise it opens the last catalog, or use **File → Open catalog**. **File → Reload catalog** (Ctrl+Shift+R) reads the catalog again after a scan elsewhere has updated it.
+
 Viewing never writes to the catalog. The rules preset can be switched in the toolbar. **Rules → Edit rules** shows every check, setting and requirement for everywhere, a library or a show, and saves `rules.toml` (the CLI reads the same file). Two kinds of change are kept apart:
 
 - **Hide for now** (toolbar **Hide checks…**, Ctrl+H, or right-click an issue → *Hide for now*) leaves a check's findings out of the window until you show them again or close the program. Nothing is saved and the CLI never sees it; the status bar and a grey *Hidden for now* line in the issues list say what is hidden, with **Show all** to bring it back.
 - **Change rule** (right-click an issue → *Change rule (saves to rules.toml)*, or **Rules → Edit rules**) writes the rules file, which the CLI reads too. In the editor, **Try without saving** uses the changes in the window only; a bar then shows that unsaved rules are in use, with **Save to rules file** and **Revert**, and closing the editor asks before anything is lost.
 
-**Scan → Libraries and scan settings** lists the catalog's libraries with the scan settings each one keeps in the catalog (skipped folders, extras, subtitle files, minimum size, file types, parallel reads), adds new libraries and scans with progress and Cancel; right-click a library, show or season to re-scan just that folder. Scanning needs the media folders on the computer running the GUI. On a server, `continuity-ledger scan --catalog library.sqlite` re-scans every library with the same stored settings (`--library NAME` for some of them).
+**Scan → Libraries and scan settings** lists the catalog's libraries with the scan settings each one keeps in the catalog (skipped folders, extras, subtitle files, minimum size, file types, parallel reads), adds new libraries and scans with progress and Cancel; right-click a library, show or season to re-scan just that folder. Scanning needs the media folders on the computer running the GUI. When the media is on a server, let the server scan; see the next section.
+
+## Scanning on the server, viewing on the desktop
+
+When the media lives on a server or NAS, the usual setup is: the **CLI runs on the server**, next to the media, and keeps the catalog up to date; the **GUI runs on your desktop** and opens that catalog. The desktop never needs access to the media, only to the catalog file, and the GUI never changes the catalog by viewing it.
+
+**1. On the server: scan into a catalog.** The AppImage needs nothing installed and works without a display; the `.pyz` works too if the server has Python 3.11+ and FFmpeg. The first scan of a library stores its scan settings in the catalog, so later scans need only the catalog:
 
 ```bash
-# Qt for Python (about 100 MB), in its own environment so system Python stays untouched
-python3 -m venv ~/.venvs/ledger-gui && ~/.venvs/ledger-gui/bin/pip install PySide6-Essentials
-# from a source checkout:
-~/.venvs/ledger-gui/bin/python3 continuity-ledger-gui ~/ledger/library.sqlite
-~/.venvs/ledger-gui/bin/python3 continuity-ledger-gui --demo     # invented shows, to try it out
+continuity-ledger scan /media/anime --catalog /srv/ledger/library.sqlite      # once per library
+continuity-ledger scan /media/shows --catalog /srv/ledger/library.sqlite
+continuity-ledger scan --catalog /srv/ledger/library.sqlite -q                # later: re-scan every library
 ```
 
-The single-file GUI download (which fetches Qt once, or comes with it in a zip) is planned for a later release; see the technical design, section 12.
+Re-scans only probe new or changed files, so they are quick; run them on a schedule, for example nightly with cron (`crontab -e`):
+
+```cron
+30 3 * * *  /home/me/.local/bin/continuity-ledger scan --catalog /srv/ledger/library.sqlite -q >> /srv/ledger/scan.log 2>&1
+```
+
+In a Docker container or anywhere without FUSE, run the AppImage with `--appimage-extract-and-run` or set `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+**2. Get the catalog to the desktop.** Either way works:
+
+- *Shared folder (always current).* Put the catalog in a folder the desktop can read: an SMB/Samba or NFS share, or SSHFS. On Linux, open it from the mount (`/mnt/server/ledger/library.sqlite`); on Windows, from a mapped drive (`Z:\ledger\library.sqlite`) or the network path (`\\server\ledger\library.sqlite`). Read access is enough. After the server has scanned, use **File → Reload catalog**.
+- *Copy (simplest, works anywhere).* Copy the file after each scan, for example by adding `&& rsync -t /srv/ledger/library.sqlite desktop:ledger/` to the cron line, or with `scp server:/srv/ledger/library.sqlite ~/ledger/` from the desktop. The copy can be opened offline, on a laptop, anywhere.
+
+**3. On the desktop: open it in the GUI.** `continuity-ledger-gui /mnt/server/ledger/library.sqlite`, or **File → Open catalog**; it is opened again automatically next time. The libraries keep the server's paths (`/media/anime`), so the GUI shows that their folders are not reachable and turns off scanning from the desktop, with the reason; everything else works.
+
+Things to know:
+
+- **Open the catalog while no scan is writing to it.** SQLite locking is unreliable on network shares, so a catalog opened mid-scan may show a "locked" error or half-finished data. Open or reload it after the scan; a copy avoids the question entirely.
+- **Rules live on each computer.** The server's CLI audit uses the server's `~/.config/continuity-ledger/rules.toml`, the GUI uses the desktop's. To use one set of rules on both, keep `rules.toml` next to the catalog, choose it in the GUI with **Rules → Use rules file…**, and pass `--rules` to the server's audits.
+- **Scan settings live in the catalog**, so editing them in the GUI's **Scan → Libraries and scan settings** changes what the server's next scan does. Only save them there while the server is not scanning, and only on a shared catalog (changes to a copy stay in the copy).
+- Reports can be written on either side: `audit --catalog … --offline` works on the desktop's copy just like on the server.
 
 ## Common tasks
 
@@ -197,7 +253,9 @@ Use `--workers 2` on a small machine or a slow disk. Probe results are also cach
 
 ## Troubleshooting
 
-- **"ffprobe was not found"**: install FFmpeg (see Quick start) and run `continuity-ledger tools` again.
+- **"ffprobe was not found"**: install FFmpeg (see Quick start) and run `continuity-ledger tools` again, or use the AppImage or Windows zip, which include it.
+- **The AppImage does not start ("FUSE" or "libfuse.so.2")**: run it with `--appimage-extract-and-run`, or install FUSE (`sudo apt install fuse3`).
+- **The GUI does not start from the `.pyz`**: `continuity-ledger gui` needs Qt for Python; it says how to install it. The AppImage and Windows zip include Qt.
 - **A file is reported as unreadable**: ffprobe can't open it, even after a second try. It is usually damaged or incomplete; re-download it.
 - **No progress shown**: the live progress line only appears in a terminal. When output goes to a log file, a plain progress line is written every 30 seconds instead. `-q` turns progress off.
 - **"is inside the scanned folder"**: write reports somewhere else, or pass `--allow-output-in-root` if you really want them next to the media.
@@ -213,8 +271,8 @@ Continuity Ledger is not a media-server replacement, library manager, downloader
 
 ## Status
 
-Version 0.1.0: the read-only audit, reports, language profiles and catalog. See the [changelog](CHANGELOG.md).
+Version 0.2.0: the read-only audit, reports, language profiles, catalog, audit rules and the desktop GUI (viewing, rules editor, scanning), with release files for Linux (AppImage), Windows (portable zip) and any system with Python (`.pyz`). See the [changelog](CHANGELOG.md).
 
-Planned: deliberate, reviewed track edits (language, title, flags, order, add, extract, remove, without re-encoding), manual grouping overrides and comparison sets, and a desktop GUI on the same core. Design documents: [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+Planned: reference files, language profiles, comparison sets and export in the GUI; deliberate, reviewed track edits (language, title, flags, order, add, extract, remove, without re-encoding); manual grouping overrides. Design documents: [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
 
-Stack: Python 3.11+, argparse CLI, openpyxl for the XLSX report, SQLite for the cache and catalog, FFprobe. MKVToolNix and a PySide6 GUI come with editing.
+Stack: Python 3.11+, argparse CLI, PySide6 (Qt 6) GUI, openpyxl for the XLSX report, SQLite for the cache and catalog, FFprobe. The AppImage and Windows zip are built with PyInstaller and include ffprobe from FFmpeg (LGPL build). MKVToolNix comes with editing.

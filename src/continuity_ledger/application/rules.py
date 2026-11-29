@@ -413,11 +413,15 @@ def _show_key(name: str) -> str:
 
 
 def _norm_path(path: str) -> str:
-    return os.path.normpath(os.path.expanduser(str(path)))
+    return os.path.normcase(os.path.normpath(os.path.expanduser(str(path))))  # normcase: Windows only
 
 
 def _within(path: str, prefix: str) -> bool:
     path, prefix = _norm_path(path), _norm_path(prefix)
+    if not os.path.splitdrive(prefix)[0]:
+        # A library written without a drive letter (/media/anime, as on the Linux server whose
+        # catalog this is) matches that folder on any drive on Windows.
+        path = os.path.splitdrive(path)[1]
     return path == prefix or path.startswith(prefix.rstrip(os.sep) + os.sep)
 
 

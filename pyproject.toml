@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "continuity-ledger"
-version = "0.1.0"
+version = "0.2.0"
 description = "Find inconsistencies between video files in a media library and compare their tracks."
 readme = "README.md"
 license = { text = "MIT" }
@@ -23,6 +23,9 @@ continuity-ledger-gui = "continuity_ledger.gui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"continuity_ledger.gui" = ["icon.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

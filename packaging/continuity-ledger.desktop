@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Continuity Ledger
+GenericName=Media library audit
+Comment=Spot the episodes that don't match the rest of their season
+Exec=continuity-ledger-gui %f
+Icon=continuity-ledger
+Terminal=false
+Categories=AudioVideo;Video;Utility;
+MimeType=application/vnd.sqlite3;application/x-sqlite3;

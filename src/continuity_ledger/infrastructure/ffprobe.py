@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 from continuity_ledger.domain.languages import language_from_title, normalize_language
@@ -19,7 +22,28 @@ class ProbeError(Exception):
     pass
 
 
+def bundled_tool_dirs() -> list[Path]:
+    """Folders a packaged build (AppImage, Windows zip) ships its own tools in, searched before PATH."""
+    if not getattr(sys, "frozen", False):
+        return []
+    exe_dir = Path(sys.executable).resolve().parent
+    dirs = [exe_dir / "tools", exe_dir]
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        dirs.insert(0, Path(bundle) / "tools")
+    return dirs
+
+
 def ffprobe_path() -> str | None:
+    """ffprobe to use: $CONTINUITY_LEDGER_FFPROBE, then the one a packaged build includes, then PATH."""
+    override = os.environ.get("CONTINUITY_LEDGER_FFPROBE")
+    if override:
+        return override if os.path.isfile(override) else shutil.which(override)
+    name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+    for folder in bundled_tool_dirs():
+        candidate = folder / name
+        if candidate.is_file():
+            return str(candidate)
     return shutil.which("ffprobe")
 
 
