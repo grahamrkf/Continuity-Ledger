@@ -74,21 +74,37 @@ def _inside(path: str, root: str) -> bool:
 
 
 class Catalog:
-    def __init__(self, path: str | os.PathLike[str], create: bool = True):
+    def __init__(self, path: str | os.PathLike[str], create: bool = True, readonly: bool = False):
+        """``readonly`` opens an existing catalog without ever writing to it (SQLite ``mode=ro``),
+        for viewers such as the GUI, so a copied catalog is never changed by looking at it."""
         self.path = Path(path).expanduser()
-        if not create and not self.path.exists():
+        if (readonly or not create) and not self.path.exists():
             raise CatalogError(f"catalog {self.path} does not exist")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.readonly = readonly
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(self.path), check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        self._db.executescript(SCHEMA)
-        self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
-                         (str(SCHEMA_VERSION),))
-        version = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
+        if readonly:
+            uri = self.path.resolve().as_uri() + "?mode=ro"
+            try:
+                self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
+                self._db.row_factory = sqlite3.Row
+                row = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            except sqlite3.DatabaseError as exc:
+                raise CatalogError(f"{self.path} is not a Continuity Ledger catalog ({exc})") from None
+            if row is None:
+                raise CatalogError(f"{self.path} is not a Continuity Ledger catalog (no schema version)")
+            version = row[0]
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(str(self.path), check_same_thread=False)
+            self._db.row_factory = sqlite3.Row
+            self._db.executescript(SCHEMA)
+            self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
+                             (str(SCHEMA_VERSION),))
+            version = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
         if int(version) > SCHEMA_VERSION:
             raise CatalogError(f"{self.path} was written by a newer version (schema {version})")
-        self._db.commit()
+        if not readonly:
+            self._db.commit()
         self._library: tuple[int, str] | None = None  # (id, root) of the library being scanned
         self._probes: dict[str, tuple[str | None, dict[str, Any]]] = {}
         self._index: dict[str, sqlite3.Row] = {}  # relative path -> file row (without probe data)

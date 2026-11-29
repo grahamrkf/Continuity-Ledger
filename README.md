@@ -59,6 +59,27 @@ cd Continuity-Ledger
 
 Run the tests with `python3 -m pytest` (needs `python3-pytest`). Build the release file with `python3 tools/build_pyz.py`.
 
+## Desktop GUI (preview)
+
+A read-only viewer for catalogs. It opens a catalog (also a copy on another computer, with no media access), audits it with your rules and shows:
+
+- a tree of libraries, shows and seasons, each marked with its highest priority;
+- the files under a header for each show and season. A header holds what every file below it shares, so each file row shows only what is different about it (`≠` and shading mark values that differ from the season). **Show all values** fills every cell;
+- the issues of what you selected, grouped by priority. Clicking an issue selects its files;
+- every track of the selected file, and why it was reported.
+
+Viewing never writes to the catalog. The rules preset can be switched in the toolbar, and **Rules → Use rules file** loads a `rules.toml`.
+
+```bash
+# Qt for Python (about 100 MB), in its own environment so system Python stays untouched
+python3 -m venv ~/.venvs/ledger-gui && ~/.venvs/ledger-gui/bin/pip install PySide6-Essentials
+# from a source checkout:
+~/.venvs/ledger-gui/bin/python3 continuity-ledger-gui ~/ledger/library.sqlite
+~/.venvs/ledger-gui/bin/python3 continuity-ledger-gui --demo     # invented shows, to try it out
+```
+
+The single-file GUI download (which fetches Qt once, or comes with it in a zip) is planned for a later release; see the technical design, section 12.
+
 ## Common tasks
 
 ```bash

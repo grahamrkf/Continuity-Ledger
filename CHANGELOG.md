@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Desktop GUI (preview).** `python -m continuity_ledger.gui [CATALOG]` opens a catalog read-only: libraries, shows and seasons with their highest priority; files under show and season headers that hold the shared values, so rows show only what differs; issues grouped by priority; track details; rules preset and rules file. Needs PySide6 (`pip install continuity-ledger[gui]`). `--demo` opens a demo catalog with invented shows.
+- Catalogs can be opened read-only (`Catalog(path, readonly=True)`); viewing never writes to them.
 - **Audit rules.** A `rules.toml` sets each check's priority (critical, high, medium, low or off) globally, per library folder and per show, plus tolerances, equivalences, conditional language requirements (`[[require]]`), summaries, and how Specials and extras folders are treated. Shows known to be bad can be ignored. `--rules PATH`, `--preset strict|standard`, and a new `rules` command (`--show FOLDER`, `--check`). See `rules.example.toml`.
 - **Standard preset, now the default.** Leaves out the usual noise and folds several release differences of one file into one line. `--preset strict` keeps the 0.1 behaviour.
 - New checks: unusual file size per minute (low in standard) and conditional requirements.

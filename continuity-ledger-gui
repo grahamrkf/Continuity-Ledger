@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Run the Continuity Ledger GUI from a checkout without installing it (needs PySide6)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+
+try:
+    from continuity_ledger.gui.app import main  # noqa: E402
+except ImportError as exc:
+    sys.exit(f"The GUI needs Qt for Python (PySide6), which was not found: {exc}\n"
+             "Install it, for example: python3 -m venv ~/.venvs/ledger-gui && "
+             "~/.venvs/ledger-gui/bin/pip install PySide6-Essentials\n"
+             "then run: ~/.venvs/ledger-gui/bin/python3 continuity-ledger-gui")
+
+raise SystemExit(main())
