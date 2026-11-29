@@ -199,3 +199,32 @@ def test_hide_dialog_lists_counts_and_returns_choice(qtbot):
     assert dialog.result_hidden() == {"show:X": {"file_size"}, "global": {"audio_default"}}
     dialog._unhide("show:X", "file_size")
     assert dialog.result_hidden() == {"global": {"audio_default"}}
+
+
+def test_collapse_seasons_and_shows(window):
+    window.nav.setCurrentItem(window.nav.topLevelItem(0))  # anime: three shows
+    files, model = window.files, window.model
+    files.expandAll()
+    show = model.index(0, 0)
+    window._set_children_expanded(files, show, False)
+    assert files.isExpanded(show) and not files.isExpanded(model.index(0, 0, show))
+    window.collapse_files(0)
+    assert not any(files.isExpanded(model.index(r, 0)) for r in range(model.rowCount()))
+    window.collapse_files(1)
+    assert all(files.isExpanded(model.index(r, 0)) for r in range(model.rowCount()))
+    assert not files.isExpanded(model.index(0, 0, show))
+
+
+def test_nav_collapse_menu_and_scrollbar_contrast(window):
+    from PySide6.QtWidgets import QMenu
+    from continuity_ledger.gui import app
+
+    library = window.nav.topLevelItem(0)
+    menu = QMenu()
+    window._nav_collapse_actions(menu, library.child(0).child(0) if library.child(0).childCount() else library.child(0))
+    texts = [a.text() for a in menu.actions()]
+    assert "Collapse all shows in anime" in texts and "Collapse everything to libraries" in texts
+    next(a for a in menu.actions() if a.text() == "Collapse all shows in anime").trigger()
+    assert library.isExpanded() and not any(library.child(i).isExpanded() for i in range(library.childCount()))
+    style = app.scrollbar_style(True)
+    assert app.SCROLLBAR_COLORS["dark"][1] in style and "QScrollBar::handle" in style

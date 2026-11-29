@@ -239,6 +239,8 @@ class MainWindow(QMainWindow):
         self.nav.customContextMenuRequested.connect(self._nav_menu)
         self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
         self.issues.customContextMenuRequested.connect(self._issue_menu)
+        self.files.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.files.customContextMenuRequested.connect(self._files_menu)
         self._menus()
 
     def _menus(self) -> None:
@@ -250,8 +252,12 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(QAction("&Quit", self, shortcut=QKeySequence.Quit, triggered=self.close))
         view_menu = self.menuBar().addMenu("&View")
-        view_menu.addAction(QAction("Expand all", self, triggered=self.files.expandAll))
-        view_menu.addAction(QAction("Collapse to seasons", self, triggered=lambda: self.files.expandToDepth(0)))
+        view_menu.addAction(QAction("Expand all", self, shortcut=QKeySequence("Ctrl+Shift+E"),
+                                    triggered=self.files.expandAll))
+        view_menu.addAction(QAction("Collapse to seasons", self, shortcut=QKeySequence("Ctrl+Shift+S"),
+                                    triggered=lambda: self.collapse_files(1)))
+        view_menu.addAction(QAction("Collapse to shows", self, shortcut=QKeySequence("Ctrl+Shift+C"),
+                                    triggered=lambda: self.collapse_files(0)))
         view_menu.addSeparator()
         theme_menu = view_menu.addMenu("&Theme")
         group = QActionGroup(self)
@@ -464,6 +470,50 @@ class MainWindow(QMainWindow):
         self.preset_box.blockSignals(False)
         self._start_audit()
 
+    # ----- collapsing and expanding ------------------------------------------------------
+
+    def collapse_files(self, depth: int) -> None:
+        """Collapse the file list so only shows (``depth`` 0) or shows and seasons (1) are open."""
+        self.files.collapseAll()
+        if depth > 0:
+            self.files.expandToDepth(depth - 1)
+
+    def _set_children_expanded(self, view: QTreeView, parent, expanded: bool) -> None:
+        for r in range(self.model.rowCount(parent)):
+            view.setExpanded(self.model.index(r, 0, parent), expanded)
+
+    def _files_menu(self, pos) -> None:
+        index = self.files.indexAt(pos)
+        node: Node | None = self.model.node(index) if index.isValid() else None
+        menu = QMenu(self)
+        if node is not None and node.kind == "file":
+            index, node = index.parent(), node.parent
+        if node is not None and node.kind == "group":
+            show_index = index.parent()
+            show = display_show(node.show.name)
+            if self.files.isExpanded(index):
+                menu.addAction(f"Collapse {node.payload.title}", lambda: self.files.collapse(index))
+            else:
+                menu.addAction(f"Expand {node.payload.title}", lambda: self.files.expand(index))
+            menu.addAction(f"Collapse all seasons of {show}",
+                           lambda: self._set_children_expanded(self.files, show_index, False))
+            menu.addAction(f"Expand all seasons of {show}",
+                           lambda: self._set_children_expanded(self.files, show_index, True))
+            menu.addAction(f"Collapse {show}", lambda: self.files.collapse(show_index))
+            menu.addSeparator()
+        elif node is not None and node.kind == "show":
+            show = display_show(node.payload.name)
+            menu.addAction(f"Collapse all seasons of {show}", lambda: (
+                self.files.expand(index), self._set_children_expanded(self.files, index, False)))
+            menu.addAction(f"Expand all seasons of {show}", lambda: (
+                self.files.expand(index), self._set_children_expanded(self.files, index, True)))
+            menu.addAction(f"Collapse {show}", lambda: self.files.collapse(index))
+            menu.addSeparator()
+        menu.addAction("Collapse everything to shows", lambda: self.collapse_files(0))
+        menu.addAction("Collapse everything to seasons", lambda: self.collapse_files(1))
+        menu.addAction("Expand everything", self.files.expandAll)
+        menu.exec(self.files.viewport().mapToGlobal(pos))
+
     def _issue_menu(self, pos) -> None:
         item = self.issues.itemAt(pos)
         data = item.data(0, Qt.UserRole) if item else None
@@ -563,10 +613,36 @@ class MainWindow(QMainWindow):
         if self.open_catalog(str(self.view.path), remember=False):
             self.scope = scope
 
+    def _nav_collapse_actions(self, menu: QMenu, item: QTreeWidgetItem | None) -> None:
+        library = item
+        while library is not None and library.parent() is not None:
+            library = library.parent()
+        show = None  # the library tree is library > show > season
+        if item is not None and item.parent() is not None:
+            show = item if item.parent().parent() is None else item.parent()
+            if not show.childCount():
+                show = None
+
+        def set_children(parent: QTreeWidgetItem, expanded: bool) -> None:
+            parent.setExpanded(True)
+            for i in range(parent.childCount()):
+                parent.child(i).setExpanded(expanded)
+
+        if show is not None:
+            menu.addAction(f"Collapse {show.text(0)}", lambda: show.setExpanded(False))
+        if library is not None:
+            menu.addAction(f"Collapse all shows in {library.text(0)}", lambda: set_children(library, False))
+            menu.addAction(f"Expand all shows in {library.text(0)}", lambda: set_children(library, True))
+        menu.addAction("Collapse everything to libraries", self.nav.collapseAll)
+        menu.addAction("Collapse everything to shows", lambda: (self.nav.collapseAll(), self.nav.expandToDepth(0)))
+
     def _nav_menu(self, pos) -> None:
         item = self.nav.itemAt(pos)
         scope = tuple(item.data(0, Qt.UserRole)) if item else ()
         if not scope or scope[0] not in self.trees or (len(scope) > 1 and scope[1] == "unreadable"):
+            menu = QMenu(self)
+            self._nav_collapse_actions(menu, item)
+            menu.exec(self.nav.viewport().mapToGlobal(pos))
             return
         tree = self.trees[scope[0]]
         folder, name = tree.info.root, tree.info.name
@@ -587,6 +663,8 @@ class MainWindow(QMainWindow):
         if len(scope) >= 2:
             show = tree.shows[scope[1]]
             menu.addAction(f"Edit rules for {show.title}…", lambda: self.edit_rules(f"show:{show.name}"))
+        menu.addSeparator()
+        self._nav_collapse_actions(menu, item)
         menu.exec(self.nav.viewport().mapToGlobal(pos))
 
     def rescan(self, folder: str) -> None:
@@ -917,11 +995,35 @@ def apply_theme(app: QApplication, name: str) -> None:
         app.setStyle(QStyleFactory.create(_SYSTEM_STYLE) or app.style())
         app.setPalette(_SYSTEM_PALETTE)
         dark = _SYSTEM_PALETTE.color(QPalette.Base).lightness() < 128
+        # A dark desktop with Qt's Fusion style has the same faint scroll bars; native styles keep theirs.
+        fusion = (_SYSTEM_STYLE or "").casefold() == "fusion"
+        app.setStyleSheet(scrollbar_style(dark) if fusion else "")
     else:
         dark = name == "dark"
         app.setStyle(QStyleFactory.create("Fusion"))
         app.setPalette(_palette(dark))
+        app.setStyleSheet(scrollbar_style(dark))
     set_theme("dark" if dark else "light")
+
+
+SCROLLBAR_COLORS = {  # track, handle, handle on hover or drag
+    "dark": ("#15181d", "#7d8a99", "#a3afbd"),
+    "light": ("#e6e9ed", "#8a96a3", "#5f6b78"),
+}
+
+
+def scrollbar_style(dark: bool) -> str:
+    """Scroll bars with a handle that stands out from its track (Fusion's are faint in dark mode)."""
+    track, handle, hover = SCROLLBAR_COLORS["dark" if dark else "light"]
+    return f"""
+QScrollBar:vertical {{ background: {track}; width: 14px; margin: 0; border: none; }}
+QScrollBar:horizontal {{ background: {track}; height: 14px; margin: 0; border: none; }}
+QScrollBar::handle:vertical {{ background: {handle}; min-height: 32px; border-radius: 4px; margin: 2px 3px; }}
+QScrollBar::handle:horizontal {{ background: {handle}; min-width: 32px; border-radius: 4px; margin: 3px 2px; }}
+QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {hover}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+"""
 
 
 def _checks():
