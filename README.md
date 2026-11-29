@@ -1,105 +1,165 @@
 # Continuity Ledger
 
-**A focused tool for spotting inconsistencies between video files and managing their tracks.**
+**Spot the episodes that don't match the rest of their season.**
 
-Continuity Ledger scans a media library, groups episodes by show and season, and shows at a glance which files differ from the rest of their group: a single-audio episode in a dual-audio season, a different default track, a missing subtitle, a different resolution. It also compares any set of files you choose, such as several versions of one movie.
+Continuity Ledger scans a media library, groups episodes by show and season, and shows at a glance which files differ from the rest of their group: a Japanese-only episode in a dual-audio season, a different default track, a missing subtitle, a different resolution, a file that can't be read. It only reads your media; it never changes it.
 
-It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Radarr, Docker, or a remote service.
+It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Radarr, Docker, or any online service.
 
-## Highlights
+## Quick start
 
-- Scan a library root, a show, or a season. Scanning is read-only.
-- Automatic grouping by show and season from the folder layout, with manual overrides and user-chosen comparison sets.
-- Equivalent audio and subtitle tracks are aligned across files even when codecs differ; missing tracks leave visible gaps.
-- Neutral consistency audit: each group is compared against its most common track layout, or a reference file you pick. Differences are reported as facts, not judged against language preferences unless you set an optional language profile.
-- Easy-to-read reports: fixed-width XLSX with one value per cell, an Issues sheet listing every difference, plus CSV and JSON.
-- Deliberate track edits (language, title, default/forced/commentary/hearing-impaired flags, order, add, extract, remove) where the container and tools support them. Nothing is re-encoded.
-- Every edit is reviewed before execution, written to a temporary output, validated, and recorded.
-- CLI first; a desktop GUI follows on the same core.
+1. Install FFmpeg (it includes `ffprobe`) and make sure you have Python 3.11 or newer:
 
-## What it is not
+   ```bash
+   sudo apt install ffmpeg python3        # Debian, Ubuntu, Linux Mint
+   brew install ffmpeg python             # macOS
+   winget install Gyan.FFmpeg             # Windows (and Python from python.org or the Microsoft Store)
+   ```
 
-Continuity Ledger is not a media-server replacement, library manager, downloader, transcoder, subtitle editor, or renamer. Language profiles are optional and only report; it does not search for replacement releases or edit files to match a profile. Those belong to [Ledgarr](https://github.com/grahamrkf/ledgarr), which is planned to build on Continuity Ledger's engine.
+   Linux is what it's tested on; macOS and Windows should work but are untested so far.
 
-## Privacy
+2. Download `continuity-ledger-0.1.0.pyz` from the [Releases](https://github.com/grahamrkf/Continuity-Ledger/releases) page and check that it finds ffprobe:
 
-Scan results and reports describe your library. Continuity Ledger writes them only where you choose and never uploads them. Do not commit reports or scans of real libraries to this repository; tests and examples use invented titles.
+   ```bash
+   chmod +x continuity-ledger-0.1.0.pyz
+   ./continuity-ledger-0.1.0.pyz tools
+   ```
 
-## Proposed stack
+   On Windows, run it as `py continuity-ledger-0.1.0.pyz tools`.
 
-Python core, argparse CLI (no extra dependency), openpyxl reports, SQLite probe cache and sessions, FFprobe, MKVToolNix, optional MediaInfo and FFmpeg (stream copy only), and a PySide6 desktop GUI later. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+3. Audit one show or season and open the spreadsheet:
+
+   ```bash
+   ./continuity-ledger-0.1.0.pyz audit "/media/anime/Example Show (2020)" --xlsx ~/reports/example-show.xlsx
+   ```
+
+4. For whole libraries, scan once into a catalog, then audit from it as often as you like:
+
+   ```bash
+   ./continuity-ledger-0.1.0.pyz scan /media/anime --catalog ~/ledger/library.sqlite
+   ./continuity-ledger-0.1.0.pyz audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/anime.xlsx
+   ```
+
+The examples below write `continuity-ledger` for short; use the name of the file you downloaded (or rename it).
 
 ## Install
 
-Linux first. On Debian, Ubuntu or Linux Mint:
+**Release file (recommended).** The `.pyz` is a single file that runs with any Python 3.11+. It includes its only Python dependency (openpyxl), so nothing else needs installing apart from FFmpeg. Check a download against `SHA256SUMS` on the release page with `sha256sum -c SHA256SUMS`.
+
+**With pipx.** Each release also has a wheel: `pipx install continuity_ledger-0.1.0-py3-none-any.whl` gives you a `continuity-ledger` command.
+
+**From source (for development).**
 
 ```bash
-sudo apt install ffmpeg python3-openpyxl
+sudo apt install ffmpeg python3-openpyxl   # openpyxl is only needed for --xlsx
 git clone https://github.com/grahamrkf/Continuity-Ledger.git
 cd Continuity-Ledger
-./continuity-ledger tools        # checks that ffprobe was found
+./continuity-ledger tools
 ```
 
-No virtual environment is needed. Alternatively, `pip install .` installs a `continuity-ledger` command.
+Run the tests with `python3 -m pytest` (needs `python3-pytest`). Build the release file with `python3 tools/build_pyz.py`.
 
-## Usage
-
-Audit one show or season first; whole libraries take a while on the first run. Probe results are cached (in `~/.cache/continuity-ledger/`), so re-running on unchanged files is fast.
+## Common tasks
 
 ```bash
 # One season, spreadsheet report
-./continuity-ledger audit "/media/anime/Example Show (2020)/Season 01" --xlsx ~/reports/example.xlsx
+continuity-ledger audit "/media/anime/Example Show (2020)/Season 01" --xlsx ~/reports/season.xlsx
 
-# A whole show, all report formats
-./continuity-ledger audit "/media/anime/Example Show (2020)" \
+# A whole show, every report format
+continuity-ledger audit "/media/anime/Example Show (2020)" \
     --xlsx ~/reports/show.xlsx --csv ~/reports/show-csv --json ~/reports/show.json
 
-# Quick test on the first 50 files of a library
-./continuity-ledger audit /media/anime --limit 50 --xlsx ~/reports/sample.xlsx
+# Quick look at the first 50 files of a library
+continuity-ledger audit /media/anime --limit 50 --xlsx ~/reports/sample.xlsx
 
-# Use a specific episode as the baseline for its season instead of the majority
-./continuity-ledger audit "/media/anime/Example Show (2020)" --reference S01E01 --xlsx ~/reports/show.xlsx
+# Use one episode as the baseline for its season instead of the majority
+continuity-ledger audit "/media/anime/Example Show (2020)" --reference S01E01 --xlsx ~/reports/show.xlsx
+
+# Also check languages: Japanese must be present, English is the dub
+continuity-ledger audit /media/anime --prefer jpn,eng --xlsx ~/reports/anime.xlsx
+
+# Keep a catalog up to date (only new or changed files are probed)
+continuity-ledger scan /media/shows --catalog ~/ledger/library.sqlite
+continuity-ledger scan "/media/shows/Example Show (2020)" --catalog ~/ledger/library.sqlite   # just one show
+
+# Audit from the catalog, without touching the media (works on another computer too)
+continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/library.xlsx
+continuity-ledger audit "/media/shows/Example Show (2020)" --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/show.xlsx
+
+# Raw data for other tools: every file and track, no grouping or flags
+continuity-ledger export --catalog ~/ledger/library.sqlite --json ~/reports/library.json
+continuity-ledger export --catalog ~/ledger/library.sqlite --json ~/reports/changes.json --changed-since last
 ```
 
-Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
+Run `continuity-ledger audit --help` for every option. Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
 
-Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped by default when they sit next to a movie or a show's season folders; add `--include-extras` to audit them too. A folder with one of those names directly in a library (for example a collection of shorts) is scanned as normal.
+Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped when they sit next to a movie or a show's season folders; add `--include-extras` to audit them too. Subtitle files next to a video (`Episode.en.srt`, `Episode.eng.forced.ass`) are included as external tracks; `--no-external-subs` leaves them out.
 
-### Language profiles (optional)
+## Reading the report
 
-By default the audit is neutral. To also check files against the languages you prefer:
+The spreadsheet is meant for reading. The JSON report has every detail, untruncated, for other tools; the CSV files keep one value per column.
 
-```
-./continuity-ledger audit /media/anime/Example\ Show --prefer jpn,eng --xlsx ~/reports/show.xlsx
-```
-
-The first language must be present; the others are secondary. Add `--expect-default eng` to also flag files where that language is not the default track. Each file gets a Language status (`dual`, `jpn only`, `eng only`, ...) and files lacking the first language are reported as high priority. For per-library settings, an expected default track, expected subtitles and per-show exceptions, copy `profiles.example.toml` to `~/.config/continuity-ledger/profiles.toml`; it is then used automatically (`--no-profiles` turns it off).
-
-### Library catalog and offline use
-
-`--catalog PATH` on `scan` or `audit` keeps a SQLite snapshot of what was scanned: raw file data only, no grouping or flags. Later scans only probe new or changed files, update just the folder you scan, and mark files that disappeared as missing.
-
-```
-./continuity-ledger scan /media/anime --catalog ~/ledger/library.sqlite
-./continuity-ledger scan "/media/anime/Example Show (2020)" --catalog ~/ledger/library.sqlite   # refresh one show
-./continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/anime.xlsx
-./continuity-ledger export --catalog ~/ledger/library.sqlite --json ~/reports/library.json
-```
-
-`--offline` needs no access to the media, so a copy of the catalog file is enough on another computer. The catalog describes your library: keep it out of repositories.
-
-### Reading the report
-
-- **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
-
-The spreadsheet is meant for reading. The JSON report has every detail, untruncated, for other tools (and later Ledgarr); the CSV files keep one value per column.
-- **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline; the Status column gives the file's highest priority and number of issues (`high 2`), or `ok`. Seasons are banded alternately.
-- **Issues:** sorted by priority (critical, high, medium, low). Consecutive episodes with the same difference are one row (`S01E03 to S01E07`; missing episode numbers are listed or counted). Missing audio is also checked across a whole show, so a dub that stops partway through is reported, and the show's most recent undubbed episodes are ranked low with a note.
-- **Tracks:** every track of every file, including files with dozens of subtitle tracks. Left out above 5,000 files (it is slow to write and open); `--tracks` adds it back, and the JSON and CSV always have it.
+- **Summary:** one row per group (season or folder): how many files differ and in what, the audio languages, the baseline track layout and any other layouts found.
+- **Files:** one row per file, with a short episode name (the show name and shared release tags are trimmed). Each audio and subtitle track is one cell, such as `jpn · aac · 2.0 · default`. `Audio 1`, `Audio 2`… are the track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Cells marked `≠` and shaded differ from the season's baseline. The Status column gives the file's highest priority and number of issues (`high 2`), or `ok`. Seasons are banded alternately.
+- **Issues:** sorted by priority. Consecutive episodes with the same difference are one row (`S01E03 to S01E07`; skipped episode numbers are listed or counted).
+- **Tracks:** every track of every file. Left out above 5,000 files because it is slow to write and open; `--tracks` adds it back, and the JSON and CSV always have it.
 - **Legend:** what the symbols mean.
 
-The baseline is the most common track layout in the group, unless `--reference` names a file. When no layout is clearly most common, each track is compared on its own: a track most files have is expected, a track few files have is extra. Untagged (`und`) tracks are treated like any other language.
+**Priorities.** *Critical:* the file can't be read. *High:* much shorter than the rest of the season, missing an audio track or the main subtitle the season has, fewer audio channels, or lacking your preferred audio language. *Medium:* different codec, video or track order, a language tag that disagrees with the track title, missing additional subtitle languages. *Low:* different default flag, extra tracks, a language read from the title, untagged instead of tagged audio, and the show's most recent episodes when they haven't been dubbed yet.
+
+**Baselines.** Each season is compared with its most common track layout, unless `--reference` names a file. When no layout is clearly most common, each track is compared on its own: a track most files have is expected, a track few files have is extra. Audio languages are also checked across the whole show, so a dub that stops partway through is found even when a whole season lacks it. Untagged tracks whose title names a language (`"English"`) are matched as that language.
+
+## Language profiles (optional)
+
+The audit is neutral by default: it shows which tracks are default without judging them. To also check files against the languages you prefer, use `--prefer`:
+
+```bash
+continuity-ledger audit /media/anime --prefer jpn,eng --xlsx ~/reports/anime.xlsx
+continuity-ledger audit /media/cartoons --prefer eng --expect-default eng --xlsx ~/reports/cartoons.xlsx
+```
+
+The first language must be present; the others are secondary. Each file gets a Language status (`dual`, `jpn only`, `eng only`, `untagged`, `no eng`) and files lacking the first language are reported as high priority. `--expect-default` also flags files where that language exists but isn't the default track.
+
+For per-library settings, expected subtitles and per-show exceptions (for example a show whose original language isn't Japanese), copy [`profiles.example.toml`](profiles.example.toml) to `~/.config/continuity-ledger/profiles.toml`. It is then used automatically; `--no-profiles` turns it off.
+
+## Catalog and offline use
+
+`--catalog PATH` on `scan` or `audit` keeps a SQLite file with what was scanned: each file's size, date, status and full ffprobe output, with paths relative to the library folder. It holds no grouping or flags; audits are computed from it when you ask.
+
+- Re-scans only probe new or changed files. Scanning a subfolder updates only that part; files that disappeared are marked missing, not deleted.
+- `audit --offline` reads only the catalog, so you can copy the file to a laptop and audit there without the media.
+- `export` writes the raw data as JSON (or JSON Lines with `--jsonl`) for scripts and other tools.
+
+## Performance
+
+Measured on a home server with a library of about 37,000 files on network-attached pooled drives:
+
+- First scan: about 25 files per second with the default 4 workers (shows took 14 minutes for 21,700 files). ffprobe and disk reads are the limit, not the CPU.
+- Re-scan with nothing changed: about 1 minute for 21,700 files, using about 120 MB of memory.
+- Audit of all 37,000 files from the catalog with an XLSX and JSON report: about 2.5 minutes, under 400 MB of memory. Writing the spreadsheet takes most of that time.
+
+Use `--workers 2` on a small machine or a slow disk. Probe results are also cached in `~/.cache/continuity-ledger/`, so repeated audits of unchanged folders are fast even without a catalog.
+
+## Troubleshooting
+
+- **"ffprobe was not found"**: install FFmpeg (see Quick start) and run `continuity-ledger tools` again.
+- **A file is reported as unreadable**: ffprobe can't open it, even after a second try. It is usually damaged or incomplete; re-download it.
+- **No progress shown**: the live progress line only appears in a terminal. When output goes to a log file, a plain progress line is written every 30 seconds instead. `-q` turns progress off.
+- **"is inside the scanned folder"**: write reports somewhere else, or pass `--allow-output-in-root` if you really want them next to the media.
+- **"the XLSX report needs openpyxl"**: only when running from source; install `python3-openpyxl`, or use the release file.
+
+## Privacy
+
+Reports, catalogs and the probe cache describe your library. Continuity Ledger writes them only where you choose and never uploads anything. Don't commit reports or catalogs of real libraries to a repository; the tests and examples here use invented titles.
+
+## What it is not
+
+Continuity Ledger is not a media-server replacement, library manager, downloader, transcoder, subtitle editor or renamer. It reports; it doesn't search for replacement releases or edit files to match a profile. Those belong to [Ledgarr](https://github.com/grahamrkf/ledgarr), which is planned to build on Continuity Ledger.
 
 ## Status
 
-Early development. The read-only audit CLI works; track editing and the desktop GUI come next.
+Version 0.1.0: the read-only audit, reports, language profiles and catalog. See the [changelog](CHANGELOG.md).
+
+Planned: deliberate, reviewed track edits (language, title, flags, order, add, extract, remove, without re-encoding), manual grouping overrides and comparison sets, and a desktop GUI on the same core. Design documents: [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+
+Stack: Python 3.11+, argparse CLI, openpyxl for the XLSX report, SQLite for the cache and catalog, FFprobe. MKVToolNix and a PySide6 GUI come with editing.

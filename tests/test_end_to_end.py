@@ -101,3 +101,10 @@ def test_tracks_sheet_can_be_left_out(example_season: Path, tmp_path: Path):
     assert "Tracks" not in openpyxl.load_workbook(out).sheetnames
     import json
     assert json.loads((tmp_path / "r.json").read_text())["groups"][0]["library"].endswith("library")
+
+
+def test_version_matches_pyproject():
+    import tomllib
+    from continuity_ledger import __version__
+    data = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text())
+    assert data["project"]["version"] == __version__
