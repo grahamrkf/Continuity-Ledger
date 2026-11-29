@@ -329,12 +329,22 @@ def channel_text(stream: Stream) -> str:
     return f"{stream.channels}ch" if stream.channels else ""
 
 
+SHORT_CODECS = {
+    "hdmv_pgs_subtitle": "pgs", "subrip": "srt", "dvd_subtitle": "vobsub", "mov_text": "tx3g",
+    "webvtt": "vtt", "dvb_subtitle": "dvbsub", "eac3": "eac3", "truehd": "truehd",
+}
+
+
+def short_codec(codec: str | None) -> str:
+    return SHORT_CODECS.get(codec or "", codec or "")
+
+
 def track_text(stream: Stream) -> str:
     parts = [stream.language]
     if stream.role != "main":
         parts.append(stream.role)
     if stream.codec:
-        parts.append(stream.codec)
+        parts.append(short_codec(stream.codec))
     if stream.type == "audio":
         ch = channel_text(stream)
         if ch:

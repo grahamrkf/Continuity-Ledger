@@ -26,7 +26,7 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
     assert rows["S01E01"]["Status"] == "ok"
     assert rows["S01E01"]["Audio 1"] == "jpn · mp2 · 2.0 · default"
     assert rows["S01E04"]["Audio 2"] == "≠ eng · mp2 · 2.0 · default"
-    assert rows["S01E01"]["Subtitle 1"] == "eng · signs · subrip"
+    assert rows["S01E01"]["Subtitle 1"] == "eng · signs · srt"
     assert files.freeze_panes == "C2"
     # Fixed layout: no wrapped cells, fixed row height.
     for row in files.iter_rows(min_row=2):
@@ -58,3 +58,16 @@ def test_media_is_not_modified(example_season: Path, tmp_path: Path):
     main(["audit", str(example_season), "--json", str(tmp_path / "a.json"), "--no-cache", "-q"])
     after = {p: (p.stat().st_size, p.stat().st_mtime) for p in example_season.rglob("*.mkv")}
     assert before == after
+
+
+@needs_ffmpeg
+def test_extras_folders_are_skipped_by_default(example_season: Path, tmp_path: Path):
+    import json
+    from tests.conftest import make_mkv
+    make_mkv(example_season / "Example Show (2020)" / "Featurettes" / "Making Of.mkv", [{"lang": "eng"}], [])
+    main(["audit", str(example_season), "--json", str(tmp_path / "a.json"), "--no-cache", "-q"])
+    data = json.loads((tmp_path / "a.json").read_text())
+    assert sum(len(g["files"]) for g in data["groups"]) == 5
+    main(["audit", str(example_season), "--json", str(tmp_path / "b.json"), "--no-cache", "-q", "--include-extras"])
+    data = json.loads((tmp_path / "b.json").read_text())
+    assert sum(len(g["files"]) for g in data["groups"]) == 6

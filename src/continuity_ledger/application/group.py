@@ -68,6 +68,8 @@ def group_files(
         if season_index is not None:
             show = folder[season_index - 1] if season_index > 0 else root_name
             key = "/".join(folder[: season_index + 1])
+            if season_index == 0:  # scanning a show folder: keep the show in the key
+                key = f"{root_name}/{key}"
             for media in members:
                 add(key, show, folder[season_index], "season", media)
         elif mode == "folder" or len(members) >= 2:

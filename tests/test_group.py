@@ -49,3 +49,10 @@ def test_display_show_drops_id_tags():
     assert display_show("Example Show (2015) [tvdb-289886]") == "Example Show (2015)"
     assert display_show("Example Movie (1999) {tmdb-42}") == "Example Movie (1999)"
     assert display_show("Plain") == "Plain"
+
+
+def test_scanning_a_show_folder_keeps_show_in_key():
+    files = [media("e1.mkv", [], "Season 21"), media("e2.mkv", [], "Season 21")]
+    [group] = group_files(files, "Example Show (1999) [tvdb-1]")
+    assert group.key == "Example Show (1999) [tvdb-1]/Season 21"
+    assert group.show == "Example Show (1999) [tvdb-1]"

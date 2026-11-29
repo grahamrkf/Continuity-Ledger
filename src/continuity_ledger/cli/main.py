@@ -10,7 +10,7 @@ from pathlib import Path
 
 from continuity_ledger import __version__
 from continuity_ledger.application.audit import AuditOptions, audit_scan
-from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, scan
+from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, EXTRAS_DIRS, ScanOptions, scan
 from continuity_ledger.infrastructure import ffprobe
 from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, default_cache_path
 from continuity_ledger.reports.text import summary_lines, write_csv, write_json
@@ -23,6 +23,8 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
                    help="skip folders with this name (repeatable)")
     p.add_argument("--extensions", default=",".join(sorted(DEFAULT_EXTENSIONS)),
                    help="comma-separated video extensions")
+    p.add_argument("--include-extras", action="store_true",
+                   help="also scan extras folders (Featurettes, Trailers, Extras, Other, ...), skipped by default")
     p.add_argument("--min-size", type=float, default=0, metavar="MB", help="ignore smaller files")
     p.add_argument("--limit", type=int, default=None, metavar="N",
                    help="stop after N files (useful for quick tests)")
@@ -90,7 +92,7 @@ def _run_scan(args: argparse.Namespace):
         raise SystemExit(2)
     options = ScanOptions(
         extensions=frozenset("." + e.strip().lstrip(".").casefold() for e in args.extensions.split(",") if e.strip()),
-        exclude_dirs=frozenset(args.exclude_dir),
+        exclude_dirs=frozenset(args.exclude_dir) | (frozenset() if args.include_extras else EXTRAS_DIRS),
         min_size_mb=args.min_size,
         workers=args.workers,
         limit=args.limit,

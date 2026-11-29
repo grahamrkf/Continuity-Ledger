@@ -18,10 +18,17 @@ DEFAULT_EXTENSIONS = frozenset({
 })
 
 
+# Extras folders used by Jellyfin, Plex and Emby. Skipped unless --include-extras is given.
+EXTRAS_DIRS = frozenset({
+    "extras", "featurettes", "trailers", "behind the scenes", "deleted scenes", "interviews",
+    "scenes", "shorts", "other", "others", "samples", "sample", "clips", "backdrops", "theme-music",
+})
+
+
 @dataclass
 class ScanOptions:
     extensions: frozenset[str] = DEFAULT_EXTENSIONS
-    exclude_dirs: frozenset[str] = frozenset()  # folder names, compared case-insensitively
+    exclude_dirs: frozenset[str] = EXTRAS_DIRS  # folder names, compared case-insensitively
     min_size_mb: float = 0
     workers: int = 4
     limit: int | None = None  # stop after this many files (for quick tests)

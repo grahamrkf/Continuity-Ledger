@@ -63,6 +63,8 @@ Audit one show or season first; whole libraries take a while on the first run. P
 
 Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
 
+Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped by default; add `--include-extras` to audit them too.
+
 ### Reading the report
 
 - **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
