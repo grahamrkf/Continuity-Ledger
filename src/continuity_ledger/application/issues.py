@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from continuity_ledger.application.rules import VARIED_KIND, highest, strict_priority
 from continuity_ledger.domain.models import AuditResult, Difference, GroupAudit
 
 PRIORITIES = ("critical", "high", "medium", "low")
@@ -17,49 +18,9 @@ LATEST_NOTE = "the season's most recent episodes (for example not dubbed yet)"
 SHOW_LATEST_NOTE = "the show's most recent episodes; the dub may not exist yet"
 
 
-def _channel_count(text: str) -> int | None:
-    named = {"mono": 1, "stereo": 2, "quad": 4}
-    low = text.lower()
-    if low in named:
-        return named[low]
-    match = re.match(r"(\d+)\.(\d)", low)
-    if match:
-        return int(match.group(1)) + int(match.group(2))
-    match = re.match(r"(\d+)ch", low)
-    return int(match.group(1)) if match else None
-
-
 def priority_of(diff: Difference) -> str:
-    kind, subject = diff.kind, diff.subject
-    if kind == "unreadable":
-        return "critical"
-    if kind == "pref_missing_audio":
-        return "low" if diff.actual == "untagged audio" else "high"
-    if kind == "pref_default":
-        return "medium"
-    if kind == "pref_missing_subtitle":
-        return "low"
-    if kind == "duration_short":
-        return "high"
-    if kind == "missing_in_show":
-        return "high" if diff.actual == "missing" else "low"
-    if kind == "missing_track" and diff.actual.endswith("audio instead"):
-        return "low"
-    if kind == "missing_track":
-        if subject.startswith("audio "):
-            return "high"
-        words = subject.split(" ")
-        if diff.baseline.endswith(", additional") or len(words) > 2:
-            return "medium"  # an additional subtitle language, a second track, signs, forced, SDH, ext
-        return "high"
-    if kind == "channels_differs":
-        base, actual = _channel_count(diff.baseline), _channel_count(diff.actual)
-        if base is not None and actual is not None and actual > base:
-            return "low"
-        return "high"
-    if kind in ("codec_differs", "video_differs", "order_differs", "language_title_conflict"):
-        return "medium"
-    return "low"  # default_differs, extra_track, language_from_title
+    """A difference's priority: the one the audit rules set, else the strict preset's."""
+    return diff.priority or strict_priority(diff)
 
 
 @dataclass
@@ -75,6 +36,8 @@ class Issue:
     files: list[str] = field(default_factory=list)  # relative paths, in episode order
     first: int = 0  # index of the first file in the group
     note: str = ""
+    rule: str = ""  # the check that set the priority
+    rule_source: str = ""  # the scope that set it: preset:standard, global, library:/path, show:Name
 
     @property
     def count(self) -> int:
@@ -85,10 +48,16 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
     order = {m.relative_path: i for i, m in enumerate(audit.group.files)}
     last = len(audit.group.files) - 1
     buckets: dict[tuple[str, str, str, str], list[int]] = {}
+    first: dict[tuple[str, str, str, str], Difference] = {}
     for d in audit.differences:
-        buckets.setdefault((d.kind, d.subject, d.baseline, d.actual), []).append(order[d.file])
+        key = (d.kind, d.subject, d.baseline, d.actual)
+        buckets.setdefault(key, []).append(order[d.file])
+        first.setdefault(key, d)
+    rules = audit.rules
     issues: list[Issue] = []
-    for (kind, subject, baseline, actual), indexes in buckets.items():
+    for key, indexes in buckets.items():
+        kind, subject, baseline, actual = key
+        sample = first[key]
         indexes = sorted(set(indexes))
         runs: list[list[int]] = [[indexes[0]]]
         for i in indexes[1:]:
@@ -97,19 +66,67 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
             else:
                 runs.append([i])
         for run in runs:
-            probe = Difference(audit.group.key, "", kind, subject, baseline, actual)
-            level = priority_of(probe)
+            level, rule, source = priority_of(sample), sample.rule, sample.rule_source
             note = ""
             if kind == "missing_in_show" and actual.startswith("missing, recent"):
                 note = SHOW_LATEST_NOTE
-            elif (kind == "missing_track" and subject.startswith("audio ") and run[-1] == last
-                  and len(run) >= 2 and run[0] > 0):
-                level, note = "low", LATEST_NOTE
+            elif (kind == "missing_track" and subject.startswith("audio ") and len(run) >= 2
+                  and _latest(audit, run, last)):
+                # The season's latest episodes lack a track: probably a dub that is not out yet.
+                level, source = rules.priority("dub_not_yet") if rules else ("low", "")
+                rule, note = "dub_not_yet", LATEST_NOTE
+                if level == "off":
+                    continue
             issues.append(Issue(
                 level, audit.group.key, audit.group.show, audit.group.season, kind, subject, baseline,
-                actual, [audit.group.files[i].relative_path for i in run], run[0], note,
+                actual, [audit.group.files[i].relative_path for i in run], run[0], note, rule, source,
             ))
+    if rules is not None and rules.summarize("varied_groups"):
+        issues = _summarize_varied(audit, issues, rules)
     return issues
+
+
+_EPISODE = re.compile(r"S(\d{1,4})E(\d{1,4})", re.IGNORECASE)
+
+
+def _episode(name: str) -> tuple[int, int] | None:
+    match = _EPISODE.search(name)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def _latest(audit: GroupAudit, run: list[int], last: int) -> bool:
+    """True when a run of files are the group's latest episodes, but not all of them.
+
+    Uses SxxEyy episode numbers when every file has one (file names can sort differently
+    from episode order), else the order of the files."""
+    numbers = [_episode(m.name) for m in audit.group.files]
+    if all(numbers):
+        inside = [numbers[i] for i in run]
+        outside = [numbers[i] for i in range(len(numbers)) if i not in set(run)]
+        return bool(outside) and min(inside) > max(outside)
+    return run[-1] == last and run[0] > 0
+
+
+VARIED_SHARE = 0.8  # a group "varies" when at least 80% of its files have medium or low findings
+
+
+def _summarize_varied(audit: GroupAudit, issues: list[Issue], rules) -> list[Issue]:
+    n = len(audit.group.files)
+    minor = [i for i in issues if i.priority in ("medium", "low")]
+    # Untagged audio alone does not make a group "varied"; it is folded in when the group is.
+    files = {f for i in minor if i.rule != "audio_untagged" for f in i.files}
+    if n < 3 or len(files) < n * VARIED_SHARE or len(minor) < 2:
+        return issues
+    order = {m.relative_path: i for i, m in enumerate(audit.group.files)}
+    subjects = sorted({i.subject for i in minor})
+    shown = ", ".join(subjects[:6]) + (f" and {len(subjects) - 6} more" if len(subjects) > 6 else "")
+    summary = Issue(
+        highest(i.priority for i in minor), audit.group.key, audit.group.show, audit.group.season, VARIED_KIND,
+        shown, "files differ from each other", f"{sum(i.count for i in minor)} findings",
+        sorted(files, key=order.get), min(order[f] for f in files),
+        "summarized because most files of this group differ; see the Files sheet for details",
+        VARIED_KIND, rules.summary["varied_groups"][1])
+    return [i for i in issues if i.priority not in ("medium", "low")] + [summary]
 
 
 def build_issues(result: AuditResult) -> list[Issue]:
@@ -119,7 +136,7 @@ def build_issues(result: AuditResult) -> list[Issue]:
     for media in result.unreadable:
         folder = media.relative_path.replace("\\", "/").rsplit("/", 1)[0] if "/" in media.relative_path else ""
         issues.append(Issue("critical", folder, "", "", "unreadable", "file", "readable",
-                            media.probe_error or "unreadable", [media.relative_path]))
+                            media.probe_error or "unreadable", [media.relative_path], rule="unreadable"))
     rank = {p: i for i, p in enumerate(PRIORITIES)}
     group_rank = {a.group.key: i for i, a in enumerate(result.groups)}
     issues.sort(key=lambda x: (rank[x.priority], group_rank.get(x.group, -1), x.first, x.kind, x.subject))

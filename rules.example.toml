@@ -1,0 +1,73 @@
+# Continuity Ledger audit rules (optional).
+# Copy to ~/.config/continuity-ledger/rules.toml, or pass --rules PATH.
+# `continuity-ledger rules` lists every check; `continuity-ledger rules --show FOLDER`
+# prints the rules that apply to a folder and where each value comes from.
+#
+# Order: the preset, then the values below, then the longest matching [libraries."..."]
+# folder, then [shows."..."]. A typo is an error with its line number, never silently ignored.
+
+# strict:   every difference, as in 0.1.
+# standard: leaves out the usual noise (SDH/forced/external subtitle variants, untagged vs tagged
+#           audio, small crops, subtitle format changes within text or image formats, commentary
+#           tracks, extra subtitle languages, bit depth), folds release differences into one line,
+#           and ignores Specials and extras folders.
+preset = "standard"
+
+[checks]                      # priority per check: critical, high, medium, low, off
+channels_fewer = "medium"     # 5.1 dropping to stereo on the main audio: lower than the default (high)
+# channels_fewer_dub = "low"  # the same on another language's track (low in standard)
+# channels_mono = "medium"    # stereo dropping to mono (medium in standard)
+file_size = "medium"          # unusually small or large files
+# channels_differs = "low"    # a whole family at once: channels_fewer and channels_more
+
+[tolerances]
+resolution_pct = 10           # 704x480 counts as 720x480
+duration_short_pct = 60       # shorter than 60% of the season's median length
+size_low_pct = 50             # under half the season's median size per minute
+size_high_pct = 200           # over twice the median
+
+[equivalent]
+channels_when_same_language = false   # true: stereo vs 5.1 is never reported
+channel_layout_variants = true        # 5.1 == 5.1(side)
+resolution_class = true               # compare SD/720p/1080p/2160p; a size change within a class is low
+audio_codec_when_channels_match = true
+subtitle_codec = "text-vs-image"      # or "exact"
+subtitle_roles_count_as_language = true   # SDH, forced and signs count as the language
+external_subs_count_as_embedded = true    # Episode.en.srt counts as an English subtitle
+ignore_commentary = true
+untagged_as_one = true                # und where others have eng: one low line, not three
+related_title_languages = true        # Catalan tagged, titled "Spanish": not a conflict
+
+[summary]
+releases = true                       # several release differences in one file: one line
+varied_groups = true                  # most files of a group differ: one line for minor findings
+
+[groups]
+specials = "ignore"                   # compare, audio (audio-language checks only), ignore
+extras = "ignore"
+
+# Conditional language rules. `when` is always, no-audio:LANG or audio:LANG.
+# Forced and signs subtitles do not satisfy a subtitle requirement; SDH and external files do.
+# With when = "no-audio:LANG" or "audio:LANG", untagged audio counts as LANG unless you set
+# untagged = "..." (for example untagged = "und" to treat untagged audio as unknown).
+[[require]]
+subtitle = "eng"
+when = "no-audio:eng"                 # English subtitles when there is no English audio
+priority = "high"
+
+# Per library (longest matching folder wins).
+[libraries."/media/anime".checks]
+channels_differs = "low"
+
+[libraries."/media/movies"]
+[[libraries."/media/movies".require]]
+audio = "eng"
+priority = "medium"
+
+# Per show, by show folder name (the [tvdb-...] part may be left out).
+[shows."Example Old Show (1971)"]
+ignore = true                         # known to be bad, no better release exists
+reason = "only VHS rips exist"
+
+[shows."Example Donghua (2020)".checks]
+missing_audio_show = "low"

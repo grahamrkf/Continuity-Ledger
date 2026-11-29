@@ -105,9 +105,35 @@ The spreadsheet is meant for reading. The JSON report has every detail, untrunca
 - **Tracks:** every track of every file. Left out above 5,000 files because it is slow to write and open; `--tracks` adds it back, and the JSON and CSV always have it.
 - **Legend:** what the symbols mean.
 
-**Priorities.** *Critical:* the file can't be read. *High:* much shorter than the rest of the season, missing an audio track or the main subtitle the season has, fewer audio channels, or lacking your preferred audio language. *Medium:* different codec, video or track order, a language tag that disagrees with the track title, missing additional subtitle languages. *Low:* different default flag, extra tracks, a language read from the title, untagged instead of tagged audio, and the show's most recent episodes when they haven't been dubbed yet.
+**Priorities** (the defaults; see [Audit rules](#audit-rules) to change them). *Critical:* the file can't be read. *High:* much shorter than the rest of the season, missing an audio track or the main subtitle the season has, fewer audio channels, or lacking your preferred audio language. *Medium:* different codec, video or track order, a language tag that disagrees with the track title, missing additional subtitle languages. *Low:* different default flag, extra tracks, a language read from the title, untagged instead of tagged audio, and the show's most recent episodes when they haven't been dubbed yet.
 
 **Baselines.** Each season is compared with its most common track layout, unless `--reference` names a file. When no layout is clearly most common, each track is compared on its own: a track most files have is expected, a track few files have is extra. Audio languages are also checked across the whole show, so a dub that stops partway through is found even when a whole season lacks it. Untagged tracks whose title names a language (`"English"`) are matched as that language.
+
+## Audit rules
+
+What gets reported, and how important it is, is set by **rules**. Without a rules file the *standard* preset is used. It leaves out the usual noise: SDH, forced and external variants of a subtitle language, untagged audio where the others are tagged (one low line instead of three), small crops (704x480 vs 720x480; a size change within SD, 720p, 1080p or 2160p is low), channel drops on a dub rather than the main audio (low), subtitle format changes within text or image formats, commentary tracks, extra subtitle languages and bit depth. A file that differs from its season in several release properties gets one "different release" line, and Specials and extras folders are not reported. `--preset strict` reports every difference, as in 0.1.
+
+To change anything, copy [`rules.example.toml`](rules.example.toml) to `~/.config/continuity-ledger/rules.toml` (or pass `--rules PATH`). Every check can be set to `critical`, `high`, `medium`, `low` or `off`, everywhere, for one library folder or for one show:
+
+```toml
+preset = "standard"
+
+[checks]
+channels_fewer = "low"          # 5.1 dropping to stereo is only low
+
+[equivalent]
+channels_when_same_language = true   # or: never report stereo vs 5.1 at all
+
+[[require]]                     # English subtitles when there is no English audio
+subtitle = "eng"
+when = "no-audio:eng"
+
+[shows."Example Old Show (1971)"]
+ignore = true                   # known to be bad; listed, but nothing reported
+reason = "only VHS rips exist"
+```
+
+Tolerances (resolution, short files, unusually small or large files per minute), equivalences, summaries and the handling of Specials and extras folders are set the same way. `continuity-ledger rules` lists every check with its strict and standard priority; `continuity-ledger rules --show FOLDER` prints the rules for a folder and where each value comes from; `rules --check` validates the file. A typo is an error with its line number, so it can't silently turn a check off. Each finding in the JSON report names the check (`rule`) and the scope that set its priority (`rule_source`).
 
 ## Language profiles (optional)
 

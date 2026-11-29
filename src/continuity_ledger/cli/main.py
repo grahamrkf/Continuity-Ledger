@@ -14,6 +14,10 @@ from continuity_ledger.application.audit import AuditOptions, audit_scan
 from continuity_ledger.application.preferences import (
     ProfileError, ProfileSet, default_profiles_path, load_profiles, profile_from_prefer,
 )
+from continuity_ledger.application.rules import (
+    CHECKS, DEFAULT_PRESET, EQUIVALENCES, GROUP_SETTINGS, PRESETS, SUMMARIES, TOLERANCES, RuleSet, RulesError,
+    default_rules_path, load_rules, preset_rules,
+)
 from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, ScanResult, scan
 from continuity_ledger.domain.models import AuditResult
 from continuity_ledger.infrastructure import ffprobe
@@ -90,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
                          help=f"language profiles file (default {default_profiles_path()}, used if it exists)")
     p_audit.add_argument("--no-profiles", action="store_true",
                          help="ignore language profiles: neutral audit only")
+    p_audit.add_argument("--rules", type=Path, metavar="PATH",
+                         help=f"audit rules file (default {default_rules_path()}, used if it exists)")
+    p_audit.add_argument("--preset", choices=PRESETS,
+                         help=f"rules preset: strict reports every difference (as in 0.1), standard leaves out "
+                              f"the usual noise (default: the rules file's preset, else {DEFAULT_PRESET})")
     p_audit.add_argument("--allow-output-in-root", action="store_true",
                          help="allow writing reports inside the scanned folder")
 
@@ -105,6 +114,14 @@ def build_parser() -> argparse.ArgumentParser:
                           help="only files added, changed or gone missing since TIME (ISO date/time, "
                                "or 'last' for the start of the most recent scan)")
     p_export.add_argument("--include-missing", action="store_true", help="include files marked missing")
+
+    p_rules = sub.add_parser("rules", help="list the audit checks, or show the rules that apply to a folder")
+    p_rules.add_argument("--show", type=Path, metavar="FOLDER", nargs="?", const=Path("."),
+                         help="print the effective rules for FOLDER (a library, show or season folder)")
+    p_rules.add_argument("--rules", type=Path, metavar="PATH",
+                         help=f"audit rules file (default {default_rules_path()}, used if it exists)")
+    p_rules.add_argument("--preset", choices=PRESETS, help="rules preset")
+    p_rules.add_argument("--check", action="store_true", help="only validate the rules file")
 
     sub.add_parser("tools", help="show the external tools that were found")
     return parser
@@ -196,16 +213,27 @@ def _profiles(args: argparse.Namespace) -> ProfileSet | None:
     return profiles
 
 
+def _rules(args: argparse.Namespace) -> RuleSet:
+    """Audit rules for this run: --rules, else the default rules file if it exists, else a preset."""
+    path = args.rules or default_rules_path()
+    if path.exists():
+        return load_rules(path, args.preset)
+    if args.rules:
+        raise RulesError(f"rules file {path} does not exist")
+    return preset_rules(args.preset or DEFAULT_PRESET)
+
+
 def cmd_audit(args: argparse.Namespace) -> int:
     try:
         profiles = _profiles(args)
-    except ProfileError as exc:
+        rules = _rules(args)
+    except (ProfileError, RulesError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     outputs = [p for p in (args.xlsx, args.csv, args.json) if p is not None]
     options = AuditOptions(
         grouping=args.grouping, reference=args.reference,
-        compare_codecs=not args.no_codecs, compare_video=not args.no_video, profiles=profiles,
+        compare_codecs=not args.no_codecs, compare_video=not args.no_video, profiles=profiles, rules=rules,
     )
     if args.offline:
         if not args.catalog:
@@ -322,6 +350,43 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rules(args: argparse.Namespace) -> int:
+    try:
+        rules = _rules(args)
+    except RulesError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    if args.check:
+        print(f"{rules.source or 'no rules file'}: OK (preset {rules.preset})")
+        return 0
+    if args.show is not None:
+        folder = args.show.expanduser().absolute()
+        show = _show_name(folder)
+        print(f"Rules for {folder}" + (f" (show or folder name {show!r})" if show else "")
+              + (f", from {rules.source}" if rules.source else ", no rules file") + ":")
+        for line in rules.effective(str(folder), show).lines():
+            print(line)
+        return 0
+    print(f"Checks (priority under strict / standard). Rules file: {rules.source or 'none'}, "
+          f"preset {rules.preset}.")
+    for check in CHECKS.values():
+        print(f"  {check.id:28} {check.strict:8} {check.standard:8} {check.label}")
+    for title, registry in (("tolerances", TOLERANCES), ("equivalent", EQUIVALENCES), ("summary", SUMMARIES),
+                            ("groups", GROUP_SETTINGS)):
+        print(f"[{title}] (strict / standard)")
+        for setting in registry.values():
+            print(f"  {setting.name:34} {str(setting.strict):8} {str(setting.standard):14} {setting.label}")
+    return 0
+
+
+def _show_name(folder: Path) -> str | None:
+    """The show folder name for a show or season folder."""
+    from continuity_ledger.application.group import SEASON_PATTERN
+    if SEASON_PATTERN.match(folder.name):
+        return folder.parent.name
+    return folder.name or None
+
+
 def cmd_tools(_: argparse.Namespace) -> int:
     rows = [
         ("ffprobe", ffprobe.ffprobe_path(), ffprobe.ffprobe_version(), "required"),
@@ -338,7 +403,8 @@ def cmd_tools(_: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handlers = {"audit": cmd_audit, "scan": cmd_scan, "export": cmd_export, "tools": cmd_tools}
+    handlers = {"audit": cmd_audit, "scan": cmd_scan, "export": cmd_export, "rules": cmd_rules,
+                "tools": cmd_tools}
     try:
         return handlers[args.command](args)
     except KeyboardInterrupt:
