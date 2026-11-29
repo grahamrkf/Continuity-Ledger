@@ -22,7 +22,6 @@ from continuity_ledger.infrastructure.catalog import Catalog, CatalogError, Chai
 from continuity_ledger.infrastructure.catalog import now as catalog_now
 from continuity_ledger.reports.text import summary_lines, write_catalog_json, write_csv, write_json
 from continuity_ledger.cli.progress import Progress
-from continuity_ledger.reports.xlsx import write_xlsx
 
 
 def _add_scan_args(p: argparse.ArgumentParser, root_optional: bool = False) -> None:
@@ -280,6 +279,12 @@ def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[
         print(line)
     progress = Progress(args.quiet)
     if args.xlsx:
+        try:
+            from continuity_ledger.reports.xlsx import write_xlsx
+        except ImportError:
+            print("Error: the XLSX report needs openpyxl (sudo apt install python3-openpyxl, or use the "
+                  "release .pyz, which includes it). CSV and JSON reports work without it.", file=sys.stderr)
+            return 2
         progress.step("Writing the XLSX report")
         print(f"XLSX report: {write_xlsx(result, args.xlsx, args.audio_slots, args.sub_slots, args.tracks)}")
     if args.csv:
