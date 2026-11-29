@@ -357,6 +357,8 @@ def audit_scan(scan: ScanResult, options: AuditOptions | None = None) -> AuditRe
     root_name = parts[-1] if parts else scan.root
     root_parent = parts[-2] if len(parts) > 1 else None
     groups = group_files(scan.readable, root_name, options.grouping, root_parent)
+    for g in groups:
+        g.library = scan.root
     deferred, show_diffs = show_audio_differences(groups) if options.grouping == "auto" else ({}, {})
     audits = []
     for g in groups:

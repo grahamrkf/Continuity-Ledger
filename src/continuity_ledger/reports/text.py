@@ -37,6 +37,7 @@ def write_csv(result: AuditResult, directory: str | Path, audio_slots: int = 4, 
 def _group_json(audit) -> dict:
     return {
         "key": audit.group.key,
+        "library": audit.group.library,
         "show": audit.group.show,
         "season": audit.group.season,
         "grouped_by": audit.group.how,

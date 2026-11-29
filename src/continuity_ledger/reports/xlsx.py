@@ -126,6 +126,8 @@ def _legend(ws, result: AuditResult) -> None:
         ("Grouping", str(result.meta.get("grouping", ""))),
         ("Reference", str(result.meta.get("reference") or "")),
         ("Generated", str(result.meta.get("generated", ""))),
+        ("Tracks sheet", "included" if result.meta.get("tracks_sheet", True) else
+         f"left out (more than {TRACKS_SHEET_LIMIT} files); use --tracks, or the JSON/CSV reports"),
         ("", ""),
         ("Status column", "ok = matches its group's baseline; crit / high / med / low n = n issues, the most"
                           " important of which has that priority (see Issues); no baseline = no clear majority"
@@ -163,13 +165,24 @@ def _legend(ws, result: AuditResult) -> None:
         ws.append([_cell(ws, a, Font(bold=True, size=13) if i == 0 else None), _cell(ws, b)])
 
 
-def write_xlsx(result: AuditResult, path: str | Path, audio_slots: int = 4, sub_slots: int = 4) -> Path:
+TRACKS_SHEET_LIMIT = 5000  # files; above this the Tracks sheet is left out unless asked for
+
+
+def write_xlsx(result: AuditResult, path: str | Path, audio_slots: int = 4, sub_slots: int = 4,
+               tracks: bool | None = None) -> Path:
+    """``tracks``: True or False forces the Tracks sheet on or off; None includes it for up to
+    TRACKS_SHEET_LIMIT files (it has one row per track and is slow to write and open)."""
     path = Path(path)
     wb = Workbook(write_only=True)
     _write_sheet(wb.create_sheet("Summary"), tables.summary_table(result))
     _write_overview(wb.create_sheet("Files"), tables.overview_table(result, audio_slots, sub_slots))
     _write_issues(wb.create_sheet("Issues"), tables.issue_summary_table(result))
-    _write_sheet(wb.create_sheet("Tracks"), tables.tracks_table(result), freeze="C2")
+    files = sum(len(a.group.files) for a in result.groups)
+    if tracks is None:
+        tracks = files <= TRACKS_SHEET_LIMIT
+    result.meta["tracks_sheet"] = tracks
+    if tracks:
+        _write_sheet(wb.create_sheet("Tracks"), tables.tracks_table(result), freeze="C2")
     if result.unreadable:
         _write_sheet(wb.create_sheet("Unreadable"), tables.unreadable_table(result))
     _legend(wb.create_sheet("Legend"), result)

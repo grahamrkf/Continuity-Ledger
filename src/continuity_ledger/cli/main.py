@@ -75,6 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="use the file whose name contains TEXT as the baseline of its group")
     p_audit.add_argument("--audio-slots", type=int, default=4, help="audio track groups shown per row")
     p_audit.add_argument("--sub-slots", type=int, default=4, help="subtitle track groups shown per row")
+    p_audit.add_argument("--tracks", action=argparse.BooleanOptionalAction, default=None,
+                         help="include the XLSX Tracks sheet (one row per track); by default only up to "
+                              "5,000 files")
     p_audit.add_argument("--no-codecs", action="store_true", help="do not compare codecs and channels")
     p_audit.add_argument("--no-video", action="store_true", help="do not compare video properties")
     p_audit.add_argument("--prefer", metavar="LANGS",
@@ -278,7 +281,7 @@ def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[
     progress = Progress(args.quiet)
     if args.xlsx:
         progress.step("Writing the XLSX report")
-        print(f"XLSX report: {write_xlsx(result, args.xlsx, args.audio_slots, args.sub_slots)}")
+        print(f"XLSX report: {write_xlsx(result, args.xlsx, args.audio_slots, args.sub_slots, args.tracks)}")
     if args.csv:
         progress.step("Writing the CSV reports")
         paths = write_csv(result, args.csv, args.audio_slots, args.sub_slots)

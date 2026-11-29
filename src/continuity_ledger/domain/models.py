@@ -91,6 +91,7 @@ class MediaGroup:
     season: str
     how: str  # "season", "folder", "root", "manual"
     files: list[MediaFile] = field(default_factory=list)
+    library: str = ""  # the scanned folder (or catalog library root) the group comes from
 
 
 @dataclass
