@@ -100,3 +100,55 @@ def summary_lines(result: AuditResult, limit: int = 20) -> list[str]:
     if len(ranked) > limit:
         lines.append(f"  ... and {len(ranked) - limit} more groups")
     return lines
+
+
+CATALOG_SCHEMA_VERSION = 1
+
+
+def _catalog_file(row, raw: bool) -> dict:
+    from continuity_ledger.infrastructure.catalog import media_from_row
+    media = media_from_row(row) if row["status"] != "missing" else None
+    item = {
+        "library": row["library_root"],
+        "relative_path": row["relative_path"],
+        "status": row["status"],
+        "size": row["size"],
+        "mtime": row["mtime"],
+        "first_seen": row["first_seen"],
+        "last_seen": row["last_seen"],
+        "last_changed": row["last_changed"],
+        "probe_error": row["probe_error"],
+        "container": media.container if media else None,
+        "duration": media.duration if media else None,
+        "bitrate": media.bitrate if media else None,
+        "streams": [asdict(s) for s in media.streams] if media else [],
+    }
+    if raw:
+        item["probe"] = json.loads(row["probe"]) if row["probe"] else None
+    return item
+
+
+def write_catalog_json(catalog, path: str | Path, jsonl: bool = False, raw: bool = False,
+                       changed_since: str | None = None, include_missing: bool = False) -> int:
+    """Raw file data from a catalog: no grouping, baselines or flags. Returns the file count."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = {
+        "schema": "continuity-ledger-catalog", "schema_version": CATALOG_SCHEMA_VERSION,
+        "tool": {"name": "continuity-ledger", "version": __version__},
+        "changed_since": changed_since,
+        "libraries": [{"root": r["root"], "name": r["name"], "added": r["added"]} for r in catalog.libraries()],
+    }
+    rows = catalog.rows(include_missing=include_missing, changed_since=changed_since)
+    count = 0
+    with path.open("w", encoding="utf-8") as out:
+        if jsonl:
+            out.write(json.dumps({"header": header}, ensure_ascii=False) + "\n")
+            for row in rows:
+                out.write(json.dumps(_catalog_file(row, raw), ensure_ascii=False) + "\n")
+                count += 1
+        else:
+            files = [_catalog_file(row, raw) for row in rows]
+            count = len(files)
+            json.dump({**header, "files": files}, out, ensure_ascii=False, indent=1)
+    return count

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from datetime import datetime
@@ -13,15 +14,25 @@ from continuity_ledger.application.audit import AuditOptions, audit_scan
 from continuity_ledger.application.preferences import (
     ProfileError, ProfileSet, default_profiles_path, load_profiles, profile_from_prefer,
 )
-from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, scan
+from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, ScanResult, scan
+from continuity_ledger.domain.models import AuditResult
 from continuity_ledger.infrastructure import ffprobe
 from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, default_cache_path
-from continuity_ledger.reports.text import summary_lines, write_csv, write_json
+from continuity_ledger.infrastructure.catalog import Catalog, CatalogError, ChainCache
+from continuity_ledger.infrastructure.catalog import now as catalog_now
+from continuity_ledger.reports.text import summary_lines, write_catalog_json, write_csv, write_json
 from continuity_ledger.reports.xlsx import write_xlsx
 
 
-def _add_scan_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("root", type=Path, help="library root, show, season folder, or a single file")
+def _add_scan_args(p: argparse.ArgumentParser, root_optional: bool = False) -> None:
+    if root_optional:
+        p.add_argument("root", type=Path, nargs="?",
+                       help="library root, show, season folder, or a single file "
+                            "(with --offline: optional, defaults to every library in the catalog)")
+    else:
+        p.add_argument("root", type=Path, help="library root, show, season folder, or a single file")
+    p.add_argument("--catalog", type=Path, metavar="PATH",
+                   help="library catalog (SQLite) to update with this scan; created if missing")
     p.add_argument("--exclude-dir", action="append", default=[], metavar="NAME",
                    help="skip folders with this name (repeatable)")
     p.add_argument("--extensions", default=",".join(sorted(DEFAULT_EXTENSIONS)),
@@ -49,7 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_audit = sub.add_parser("audit", help="scan, group by show/season, and report differences")
-    _add_scan_args(p_audit)
+    _add_scan_args(p_audit, root_optional=True)
+    p_audit.add_argument("--offline", action="store_true",
+                         help="audit from --catalog only, without reading the media")
     p_audit.add_argument("--xlsx", type=Path, metavar="PATH", help="write an XLSX report")
     p_audit.add_argument("--csv", type=Path, metavar="DIR", help="write CSV reports into this folder")
     p_audit.add_argument("--json", type=Path, metavar="PATH", help="write a JSON report")
@@ -78,6 +91,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_scan = sub.add_parser("scan", help="probe files and fill the cache, without a report")
     _add_scan_args(p_scan)
+
+    p_export = sub.add_parser("export", help="write a catalog's raw file data as JSON (no grouping or flags)")
+    p_export.add_argument("--catalog", type=Path, required=True, metavar="PATH", help="library catalog")
+    p_export.add_argument("--json", type=Path, required=True, metavar="PATH", help="output file")
+    p_export.add_argument("--jsonl", action="store_true", help="one JSON object per line (for very large libraries)")
+    p_export.add_argument("--raw", action="store_true", help="include the raw ffprobe output of each file")
+    p_export.add_argument("--changed-since", metavar="TIME",
+                          help="only files added, changed or gone missing since TIME (ISO date/time, "
+                               "or 'last' for the start of the most recent scan)")
+    p_export.add_argument("--include-missing", action="store_true", help="include files marked missing")
 
     sub.add_parser("tools", help="show the external tools that were found")
     return parser
@@ -116,10 +139,28 @@ def _run_scan(args: argparse.Namespace):
         sidecars=not args.no_external_subs,
     )
     cache = NullCache() if args.no_cache else ProbeCache(args.cache)
+    catalog = scope = None
+    if args.catalog:
+        try:
+            catalog = Catalog(args.catalog)
+            _, _, scope = catalog.open_library(root if root.is_dir() else root.parent)
+        except CatalogError as exc:
+            cache.close()
+            print(f"Error: {exc}", file=sys.stderr)
+            raise SystemExit(2)
+        cache = ChainCache(catalog, cache)
+    started = catalog_now()
     try:
         result = scan(root, options, cache, _progress(args.quiet))
+        if catalog is not None:
+            counts = catalog.record_scan(result.files, scope, started, mark_missing=not args.limit)
     finally:
         cache.close()
+        if catalog is not None:
+            catalog.close()
+    if catalog is not None and not args.quiet:
+        print(f"Catalog {args.catalog}: {counts['added']} added, {counts['changed']} changed, "
+              f"{counts['missing']} now missing, {counts['unchanged']} unchanged.", file=sys.stderr)
     if not args.quiet:
         print(f"Scanned {len(result.files)} files ({result.probed} probed, {result.cached} from cache, "
               f"{len(result.unreadable)} unreadable).", file=sys.stderr)
@@ -166,6 +207,23 @@ def cmd_audit(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     outputs = [p for p in (args.xlsx, args.csv, args.json) if p is not None]
+    options = AuditOptions(
+        grouping=args.grouping, reference=args.reference,
+        compare_codecs=not args.no_codecs, compare_video=not args.no_video, profiles=profiles,
+    )
+    if args.offline:
+        if not args.catalog:
+            print("Error: --offline needs --catalog PATH.", file=sys.stderr)
+            return 2
+        try:
+            result = _offline_audit(args, options)
+        except CatalogError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        return _write_reports(args, result, outputs)
+    if args.root is None:
+        print("Error: give the folder to audit (or use --offline with --catalog).", file=sys.stderr)
+        return 2
     scan_dir = args.root if args.root.is_dir() else args.root.parent
     if not args.allow_output_in_root:
         for out in outputs:
@@ -174,10 +232,51 @@ def cmd_audit(args: argparse.Namespace) -> int:
                       "should not be written next to the media. Choose another location, or pass "
                       "--allow-output-in-root.", file=sys.stderr)
                 return 2
-    result = audit_scan(_run_scan(args), AuditOptions(
-        grouping=args.grouping, reference=args.reference,
-        compare_codecs=not args.no_codecs, compare_video=not args.no_video, profiles=profiles,
-    ))
+    return _write_reports(args, audit_scan(_run_scan(args), options), outputs)
+
+
+def _offline_audit(args: argparse.Namespace, options: AuditOptions) -> AuditResult:
+    """Audit libraries (or a part of one) from the catalog, without touching the media."""
+    catalog = Catalog(args.catalog, create=False)
+    try:
+        if args.root is not None:
+            found = catalog.find(args.root)
+            if found is None:
+                raise CatalogError(f"{args.root} is not in the catalog. Libraries: "
+                                   + ", ".join(r["root"] for r in catalog.libraries()))
+            parts = [found]
+        else:
+            parts = [(r["id"], r["root"], "") for r in catalog.libraries()]
+        if not parts:
+            raise CatalogError("the catalog has no libraries yet; run scan --catalog first")
+        results = []
+        for lib_id, root, scope in parts:
+            files = catalog.media_files(lib_id, scope)
+            if args.limit:
+                files = files[: args.limit]
+            if len(parts) > 1:  # keep paths unique across libraries
+                name = os.path.basename(root)
+                for m in files:
+                    m.relative_path = f"{name}/{m.relative_path}"
+            scan_root = os.path.join(root, *scope.split("/")) if scope else root
+            results.append(audit_scan(ScanResult(root=scan_root, files=files), options))
+    finally:
+        catalog.close()
+    if not args.quiet:
+        total = sum(len(g.group.files) for r in results for g in r.groups)
+        print(f"Read {total} files from catalog {args.catalog} (no media accessed).", file=sys.stderr)
+    merged = AuditResult(
+        root=results[0].root if len(results) == 1 else str(args.catalog),
+        groups=[g for r in results for g in r.groups],
+        unreadable=[m for r in results for m in r.unreadable],
+        meta={**results[0].meta, "catalog": str(args.catalog), "offline": True},
+    )
+    if len(results) > 1:
+        merged.meta["profiles"] = sorted({p for r in results for p in r.meta.get("profiles", [])})
+    return merged
+
+
+def _write_reports(args: argparse.Namespace, result: AuditResult, outputs: list[Path]) -> int:
     result.meta["generated"] = datetime.now().isoformat(timespec="seconds")
     for line in summary_lines(result):
         print(line)
@@ -200,6 +299,22 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    try:
+        catalog = Catalog(args.catalog, create=False)
+    except CatalogError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        since = catalog.last_scan_start() if args.changed_since == "last" else args.changed_since
+        count = write_catalog_json(catalog, args.json, jsonl=args.jsonl, raw=args.raw, changed_since=since,
+                                   include_missing=args.include_missing or bool(since))
+    finally:
+        catalog.close()
+    print(f"Exported {count} files to {args.json}")
+    return 0
+
+
 def cmd_tools(_: argparse.Namespace) -> int:
     rows = [
         ("ffprobe", ffprobe.ffprobe_path(), ffprobe.ffprobe_version(), "required"),
@@ -216,7 +331,7 @@ def cmd_tools(_: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handlers = {"audit": cmd_audit, "scan": cmd_scan, "tools": cmd_tools}
+    handlers = {"audit": cmd_audit, "scan": cmd_scan, "export": cmd_export, "tools": cmd_tools}
     try:
         return handlers[args.command](args)
     except KeyboardInterrupt:

@@ -75,6 +75,19 @@ By default the audit is neutral. To also check files against the languages you p
 
 The first language must be present; the others are secondary. Add `--expect-default eng` to also flag files where that language is not the default track. Each file gets a Language status (`dual`, `jpn only`, `eng only`, ...) and files lacking the first language are reported as high priority. For per-library settings, an expected default track, expected subtitles and per-show exceptions, copy `profiles.example.toml` to `~/.config/continuity-ledger/profiles.toml`; it is then used automatically (`--no-profiles` turns it off).
 
+### Library catalog and offline use
+
+`--catalog PATH` on `scan` or `audit` keeps a SQLite snapshot of what was scanned: raw file data only, no grouping or flags. Later scans only probe new or changed files, update just the folder you scan, and mark files that disappeared as missing.
+
+```
+./continuity-ledger scan /media/anime --catalog ~/ledger/library.sqlite
+./continuity-ledger scan "/media/anime/Example Show (2020)" --catalog ~/ledger/library.sqlite   # refresh one show
+./continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/anime.xlsx
+./continuity-ledger export --catalog ~/ledger/library.sqlite --json ~/reports/library.json
+```
+
+`--offline` needs no access to the media, so a copy of the catalog file is enough on another computer. The catalog describes your library: keep it out of repositories.
+
 ### Reading the report
 
 - **Summary:** one row per group (season or folder): how many files differ and in what, the baseline track layout, and any other layouts found.
