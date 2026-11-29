@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from continuity_ledger.application.issues import PRIORITIES, build_issues, file_levels
+from continuity_ledger.application.rules import release_subjects
 from continuity_ledger.domain.languages import LANGUAGE_NAMES, language_from_title, language_name
 from continuity_ledger.domain.models import AuditResult, GroupAudit, MediaFile, Stream
 
@@ -136,7 +137,7 @@ def _file_row(audit: GroupAudit, media: MediaFile, audio_slots: int, sub_slots: 
         "path": media.relative_path,
     }
     marks: set[str] = set()
-    subjects = {d.subject for d in diffs}
+    subjects = {x for d in diffs for x in release_subjects(d)}
     kinds = {d.kind for d in diffs}
     if "video resolution" in subjects:
         marks.add("resolution")
@@ -190,6 +191,8 @@ def _baseline_default(audit: GroupAudit, label: str, kind: str) -> bool:
 
 
 def _status(audit: GroupAudit, diffs: int) -> str:
+    if audit.ignored:
+        return audit.ignored
     if audit.baseline_source == "inventory":
         return "inventory"
     if audit.baseline_source == "single":
@@ -205,6 +208,8 @@ LEVEL_SHORT = {"critical": "crit", "high": "high", "medium": "med", "low": "low"
 def status_text(audit: GroupAudit, level: str | None, count: int) -> str:
     if level:
         return f"{LEVEL_SHORT[level]} {count}"
+    if audit.ignored:
+        return "ignored"
     if audit.baseline_source == "inventory":
         return "inventory"
     if audit.baseline_source == "single":
@@ -241,6 +246,8 @@ KIND_TEXT = {
     "missing_in_show": "missing audio track",
     "pref_missing_audio": "lacks preferred audio", "pref_default": "preferred audio not default",
     "pref_missing_subtitle": "lacks preferred subtitle",
+    "release_differs": "different release", "required_missing": "required track missing",
+    "file_size": "unusual file size", "group_varies": "files differ from each other",
 }
 
 _EPISODE = re.compile(r"^S(\d+)E(\d+)(?:-?E(\d+))?", re.IGNORECASE)
@@ -571,7 +578,7 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
         levels = file_levels(audit)
         for media, short in zip(audit.group.files, names):
             diffs = audit.differences_for(media.relative_path)
-            subjects = {d.subject for d in diffs if d.kind not in ("language_from_title",)}
+            subjects = {x for d in diffs if d.kind not in ("language_from_title",) for x in release_subjects(d)}
             assigned = audit.assignments[media.relative_path]
             level, count = levels.get(media.relative_path, (None, 0))
             row: dict[str, object] = {

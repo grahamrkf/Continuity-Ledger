@@ -123,6 +123,11 @@ class Difference:
     subject: str  # what differs, e.g. "audio eng" or "video resolution"
     baseline: str
     actual: str
+    # Set by the audit rules: the check this belongs to, the scope that set its priority
+    # (preset:standard, global, library:/path, show:Name), and the priority.
+    rule: str = ""
+    rule_source: str = ""
+    priority: str = ""
 
 
 @dataclass
@@ -137,6 +142,8 @@ class GroupAudit:
     # Only with a language profile: file -> status ("dual", "jpn only", ...) and profile name.
     language_status: dict[str, str] = field(default_factory=dict)
     profiles: dict[str, str] = field(default_factory=dict)
+    rules: Any = None  # the EffectiveRules applied to this group
+    ignored: str = ""  # why nothing is reported for this group (a show marked bad, Specials ignored)
 
     def differences_for(self, relative_path: str) -> list[Difference]:
         return [d for d in self.differences if d.file == relative_path]

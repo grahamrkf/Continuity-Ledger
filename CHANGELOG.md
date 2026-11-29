@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Audit rules.** A `rules.toml` sets each check's priority (critical, high, medium, low or off) globally, per library folder and per show, plus tolerances, equivalences, conditional language requirements (`[[require]]`), summaries, and how Specials and extras folders are treated. Shows known to be bad can be ignored. `--rules PATH`, `--preset strict|standard`, and a new `rules` command (`--show FOLDER`, `--check`). See `rules.example.toml`.
+- **Standard preset, now the default.** Leaves out the usual noise and folds several release differences of one file into one line. `--preset strict` keeps the 0.1 behaviour.
+- New checks: unusual file size per minute (low in standard) and conditional requirements.
+- The JSON report names the check and the scope that set each finding's priority (`rule`, `rule_source`, `priority`).
+
 ## 0.1.0 (first release)
 
 Read-only audit of video libraries. Nothing in this release changes media files.

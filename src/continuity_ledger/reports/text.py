@@ -42,6 +42,7 @@ def _group_json(audit) -> dict:
         "season": audit.group.season,
         "grouped_by": audit.group.how,
         "baseline": {"source": audit.baseline_source, "layout": audit.baseline_layout},
+        "ignored": audit.ignored or None,
         "layouts": [{"layout": text, "files": count} for text, count in audit.layouts.items()],
         "track_groups": [
             {"id": tg.id, "type": tg.type, "language": tg.language, "role": tg.role,
@@ -105,6 +106,11 @@ def summary_lines(result: AuditResult, limit: int = 20) -> list[str]:
         f"{flagged_files} files differ from their group in {len(flagged_groups)} groups; "
         f"{len(result.unreadable)} unreadable.",
     ]
+    rules = result.meta.get("rules") or {}
+    if rules:
+        ignored = sum(1 for a in result.groups if a.ignored)
+        lines.append(f"Rules: preset {rules.get('preset')}" + (f" from {rules['file']}" if rules.get("file") else "")
+                     + (f"; {ignored} groups ignored by the rules" if ignored else "") + ".")
     ranked = sorted(flagged_groups, key=lambda a: -len({d.file for d in a.differences}))
     for audit in ranked[:limit]:
         count = len({d.file for d in audit.differences})
