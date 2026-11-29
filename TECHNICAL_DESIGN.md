@@ -1,7 +1,7 @@
 # Continuity Ledger — Technical Design Document
 
 **Status:** Draft  
-**Version:** 0.3
+**Version:** 0.4
 
 ## 1. Architectural approach
 
@@ -35,7 +35,7 @@ Do not make the core import GUI modules or depend on command-line output intende
 ## 2. Proposed technology
 
 - **Language:** Python 3, with type hints.
-- **Desktop GUI:** PySide6 (Qt).
+- **Desktop GUI:** PySide6 (Qt 6), an optional dependency. The CLI and its `.pyz` never import it.
 - **CLI:** argparse from the standard library, so the only Python dependency is openpyxl (installable from distribution packages without a virtual environment).
 - **Validation/models:** Pydantic or dataclasses, selected consistently.
 - **Local persistence:** SQLite, with a small migration mechanism.
@@ -65,6 +65,7 @@ src/continuity_ledger/
 │   ├── match_tracks.py
 │   ├── audit.py
 │   ├── compare.py
+│   ├── library_view.py       # catalog → groups → audit, per scope, no Qt
 │   ├── plan_operations.py
 │   └── execute_operations.py
 ├── infrastructure/
@@ -80,10 +81,15 @@ src/continuity_ledger/
 │   └── json.py
 ├── cli/
 │   └── main.py
-├── gui/
-│   ├── main.py
-│   ├── models/
-│   └── views/
+├── gui/                      # only package that imports Qt
+│   ├── app.py                # QApplication, main window, entry point
+│   ├── workers.py            # background audit / scan tasks
+│   ├── session.py            # GUI session file (reference files, profile, layout)
+│   ├── models/               # QAbstractItemModel adapters over core results
+│   │   ├── tree.py           # library → show → season
+│   │   ├── files.py          # file table with group sub-header rows
+│   │   └── issues.py         # issues grouped by priority
+│   └── views/                # widgets, delegates (track cells, markers)
 └── __main__.py
 ```
 
@@ -212,6 +218,36 @@ For each file the profile gives a **language status** from its main audio tracks
 
 A file that has the primary language only is not an issue; its status is shown. Profile checks do not change baselines, grouping or the neutral differences. Ledgarr may reuse the profiles and statuses and adds the actions: searching for and grabbing replacements.
 
+## 6e. Audit rules
+
+Rules (software design, section 5.7) are implemented in `application/rules.py`. The audit applies them per group: `audit_group(group, options, deferred, rules=effective)` compares with the equivalences in effect, then `apply_rules` sets each difference's check, priority and deciding scope and drops what a rule turns off. Matching and baselines are unchanged; equivalences decide only whether two values count as different.
+
+**File.** `rules.toml` (default `~/.config/continuity-ledger/rules.toml`, or `--rules PATH`; `--preset strict|standard` replaces the file's preset). `rules.example.toml` in the repository documents every section with invented names. Sections:
+
+- `preset`: `standard` (the default for the CLI and GUI) or `strict` (every difference, the 0.1 behaviour). The Python API keeps strict when no rules are passed (`AuditOptions(rules=None)`), for compatibility.
+- `[checks]`: priority per check id (`critical`, `high`, `medium`, `low`, `off`). A family name (the difference kind, for example `channels_differs`) sets all its checks at once.
+- `[tolerances]`: `resolution_pct`, `duration_short_pct`, `size_low_pct`, `size_high_pct` (file size per minute against the group median).
+- `[equivalent]`: `channels_when_same_language`, `channel_layout_variants` (5.1 = 5.1(side)), `resolution_class` (SD / 720p / 1080p / 2160p; a change within a class is `video_resolution_minor`), `audio_codec_when_channels_match`, `subtitle_codec` (`exact` or `text-vs-image`), `subtitle_roles_count_as_language` (SDH, forced, signs), `external_subs_count_as_embedded`, `ignore_commentary`, `untagged_as_one` (untagged vs tagged audio is one low finding), `related_title_languages` (a Catalan tag with a "Spanish" title is not a conflict).
+- `[summary]`: `releases` (several release differences in one file, such as codec and resolution, become one `release_differs` line) and `varied_groups` (when most files of a group differ, minor findings become one `group_varies` line).
+- `[groups]`: `specials` and `extras`, each `compare`, `audio` (audio-language checks only) or `ignore`.
+- `[[require]]`: conditional language rules, `audio = LANG` or `subtitle = LANG`, `when = always | no-audio:LANG | audio:LANG`, and a priority. Forced and signs subtitles do not satisfy a subtitle requirement; SDH and external files do. With a `when` condition, untagged audio counts as the language unless `untagged` says otherwise. A missing requirement is a `required_missing` difference.
+- `[libraries."PATH"]` and `[shows."NAME"]`: the same sections per library (longest matching folder) and per show folder (with or without its `[tvdb-...]` tag). A show can also be set aside with `ignore = true` and a `reason`; its group is not audited and the reason is shown instead (`GroupAudit.ignored`).
+
+**Checks.** Each check has a family, a label, a description, its priority under each preset and the settings that affect it. They are, by family: `unreadable`; missing tracks (`missing_audio`, `missing_audio_additional` for a third or later language, `audio_untagged`, `missing_subtitle`, `missing_subtitle_additional`); show-wide audio (`missing_audio_show`, `missing_audio_show_partial`, `dub_not_yet`); extra tracks (`extra_audio`, `extra_subtitle`); defaults (`audio_default`, `subtitle_default`); order (`audio_order`, `subtitle_order`); codecs (`audio_codec`, `subtitle_codec`); channels (`channels_fewer` on the main audio track, `channels_mono`, `channels_fewer_dub` on another language's track, `channels_more`); video (`video_resolution`, `video_resolution_minor`, `video_codec`, `video_hdr`, `video_bit_depth`, `video_missing`); `duration_short`; `file_size`; language tags (`language_title_conflict`, `language_title_conflict_signs`, `language_from_title`); and the language-profile checks (`pref_missing_audio`, `pref_untagged_audio`, `pref_default`, `pref_missing_subtitle`). `continuity-ledger rules` lists them with both presets' priorities.
+
+The main audio track of a group is the main-role track most files have; the default flag decides only when most files agree on it.
+
+**Resolution.** Values are resolved per file in this order: built-in defaults, the preset, the file's global values, the longest matching library, then the show. `RuleSet.effective(path, show)` returns `EffectiveRules`, where every value is paired with the scope that set it (`preset`, `global`, `library:/path`, `show:Name`); `continuity-ledger rules --show FOLDER` prints it.
+
+**API for the GUI.** All Qt-free:
+
+- `load_rules(path, preset=None) -> RuleSet`; a problem raises `RulesError` with `path`, `line` and `key`. Unknown sections, keys, check ids, levels or language codes are errors, so a typo never silently turns a check off.
+- Registries for building the rules editor: `CHECKS` (id to `Check`), `FAMILIES`, `TOLERANCES`, `EQUIVALENCES`, `SUMMARIES`, `GROUP_SETTINGS` (each a `Setting` with strict and standard values and allowed choices).
+- `RuleSet.with_override(scope, check, priority)` and `RuleSet.with_ignored(show, reason)` return changed copies; `dump_rules(ruleset) -> str` writes TOML back (comments in an edited file are not kept).
+- `Difference.rule`, `rule_source` and `priority`, and `Issue.rule` and `rule_source`, say which check and scope decided each finding; they are also in the JSON report.
+
+**Measurement.** The *standard* preset was tuned against a real full-library audit run privately on the user's machine. Only the rules and tests with invented titles are in the repository, never counts or titles from a real library.
+
 ## 7. External tool adapters
 
 ### FFprobe
@@ -292,6 +328,32 @@ continuity-ledger tools
 
 The scan and audit commands never write next to the media; reports go only where the user points them. CLI editing (a later milestone) should require explicit target files and tracks, an explicit output/overwrite strategy, and should not bypass the same operation planner and validation used by the GUI.
 
+### Desktop GUI
+
+Section 5.6 of the software design describes what the GUI shows. Technically:
+
+**Layering.** `gui/` holds all Qt code. It calls one Qt-free service, `application/library_view.py`, which opens a catalog, lists libraries, shows and seasons, and returns `GroupAudit` results and issues for a scope with given options (reference files, profile, grouping overrides). The CLI's offline audit uses the same service, so the CLI and GUI cannot drift apart. Qt models (`QAbstractItemModel` subclasses) only adapt those results for display; they hold no audit logic.
+
+**Catalog access.** The GUI opens catalogs read-only (`sqlite3` URI `file:…?mode=ro`), so a copied catalog is never changed by viewing it, and a catalog on a read-only medium works. Only "Scan folder" opens it for writing, and only when the folder is reachable. A catalog whose schema is newer than the program is refused with a clear message; an older one is read if possible and never migrated silently.
+
+**Loading and live audits.** Opening a catalog reads the library/show/season structure and per-group file counts from SQL, which is fast. Audits run in a `QThreadPool` worker and stream results group by group, so the tree fills in priorities as they arrive. Results are kept in memory per group and recomputed only for the groups affected when the user changes a reference file, profile or grouping. Expected cost from the CLI measurements: about a second of audit work per 30,000 synthetic files, plus parsing raw probe output; the GUI must stay usable while a whole-library pass runs, and the first view (one show) should appear in under a second. To be measured on real catalogs during implementation.
+
+**File table.** One flat model with two row kinds: group sub-header rows and file rows. Sub-headers span the table (`setFirstColumnSpanned` in a `QTreeView`, or a custom delegate in a `QTableView`) and carry the group's own track column titles. Track cells are painted by a delegate from the structured track data (language, codec, channels, flags, outlier state), so the text stays compact and accessible text is generated from the same data. A `QSortFilterProxyModel` provides filtering and search; sorting is within groups, never across them.
+
+**Large views.** Uniform row heights and lazy data, so a library-wide view of tens of thousands of rows scrolls smoothly. Collapsed groups contribute only their sub-header row.
+
+**Session file.** A small SQLite file per catalog in the user's data directory (`~/.local/share/continuity-ledger/sessions/`), keyed by the catalog's path and library IDs. It stores reference files, grouping overrides, the chosen profile, comparison sets, and window layout. It never stores audit results, and it is personal data like the catalog. Deleting it resets the GUI choices only.
+
+**Media reachability.** For each library, the GUI checks whether its root exists and is readable (without listing it) at startup and on demand, and shows the result. Optional path mapping lets a library recorded as `/media/anime` be found at another mount point on another computer.
+
+**Export.** Exports call the existing report writers (`reports/xlsx.py`, `reports/text.py`) with the audit result of the current scope, in a worker with progress.
+
+**Rules editor.** A dialog lists every check with its priority, tolerances and equivalences, and the requirements, for global, library and show scope, and writes `rules.toml` (keeping comments where possible). Changes re-audit the visible groups live. Each issue's context menu offers "Lower to low" or "Don't report this" for the show, library or everywhere, which adds the matching override.
+
+**Headers at each level.** For every show and season the file model computes the values shared by all its files (per column) and puts them in the header row; file rows return an empty display value for cells equal to the header, unless "Show all values" is on. Columns that are constant within a season are hidden for that season's rows. The computation is per group and cached with the audit result.
+
+**Settings.** Recent catalogs, profiles path and path mappings are stored in `~/.config/continuity-ledger/gui.toml`, not in Qt-specific registries, so they are readable and portable.
+
 ### Future Ledgarr integration
 
 Prefer direct use of the Python application/service layer when both applications run in a compatible environment. If process isolation, independent deployment, or versioning requires it, expose a local authenticated API or worker protocol. Do not make Ledgarr automate the GUI or parse human-readable CLI output.
@@ -311,6 +373,17 @@ Division of responsibility: Continuity Ledger finds and describes inconsistencie
 - Profile before introducing native extensions or rewriting components in a lower-level language.
 
 ## 12. Dependency and packaging strategy
+
+**Downloads.** Two release files, built by the release workflow from the same source:
+
+- `continuity-ledger.pyz`: the CLI, as today (pure Python plus openpyxl).
+- `continuity-ledger-gui.pyz`: the GUI plus the CLI code, pure Python, one file for Linux, Windows and macOS.
+
+Python's zip importer cannot load native extension modules, so PySide6 cannot be inside a `.pyz`. On start the GUI looks for PySide6 in this order: already importable (installed with pip or a distribution package); a private folder `<user data>/continuity-ledger/qt/<PySide6 version>-<platform tag>/`. If neither has it, a small dialog (Tk, which ships with Python on Windows and macOS; plain terminal text if Tk is missing, as on a minimal Debian) offers to download it. The download fetches the `PySide6_Essentials` and `shiboken6` wheels for the running platform and Python from PyPI, checks their SHA-256 against the PyPI metadata, and unpacks them into the private folder (wheels are zip files, so no pip is needed). This is the only network access, it happens only after the user agrees, and `--qt-path DIR` or an installed PySide6 avoids it entirely. The pinned PySide6 version is part of the release.
+
+**Offline bundles.** Each release also carries one zip per platform (`continuity-ledger-gui-<version>-linux-x86_64.zip`, `-linux-aarch64`, `-windows-x64`, `-macos`), holding the same GUI `.pyz` plus a `qt/` folder with the unpacked PySide6 wheels and their license files. The GUI looks for `qt/` next to itself first, so an unpacked bundle runs with no download, which suits a laptop without network or a pinned, verified setup. PySide6 wheels are built for the stable Python ABI (abi3), so one bundle per OS and CPU works with every supported Python version. Qt and PySide6 are LGPL: the bundle ships them unmodified as separate libraries, with their license texts and a link to their source, and users can replace the `qt/` folder with their own build.
+
+`pip install continuity-ledger[gui]` also works for users who prefer it. Native bundles (AppImage, Windows installer, macOS app) are possible later, but are not needed for the single-file goal.
 
 The application should detect required external binaries and their versions at startup.
 
@@ -333,19 +406,21 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 
 ## 14. Testing
 
+- Unit tests for rule resolution (preset, global, library, show), tolerances, equivalences, conditional requirements and rules-file validation.
 - Unit tests for language normalization, matching scores, grouping rules, baseline selection (majority, reference file, ties), difference detection, and operation planning.
 - Report tests: XLSX column widths, row heights, no wrapping, sheet names, and outlier markers.
 - Integration tests against multiple FFprobe/MKVToolNix/FFmpeg versions.
 - Test files for missing metadata, unusual language tags, duplicate tracks, commentary, forced subtitles, and mixed codecs.
 - Failure injection for full disks, permission errors, interrupted subprocesses, and invalid output.
 - Verify that failed operations never destroy the original.
-- GUI tests for selection semantics and pending-operation review.
+- GUI tests with pytest-qt on the `offscreen` Qt platform, against a catalog built from invented fixtures: opening a catalog read-only, tree counts, sub-header rows, issue grouping and selection, reference-file and profile changes, and later pending-operation review. Most logic is tested through `library_view.py` without Qt.
 - Golden JSON fixtures for stable probe parsing.
 - Test media is small and generated (for example with FFmpeg test sources) or redistributable. Fixtures, examples and sample reports use invented show and movie titles only, and no real library data, scan output or spreadsheets from a user's library are committed to the repository.
 
 ## 15. Open technical decisions
 
-- Minimum supported Python and Qt versions.
+- Minimum supported Qt version (proposed: PySide6 6.5 LTS or newer, on Python 3.11+).
+- Which PySide6 version to pin, and whether Windows and macOS are tested in CI for the GUI `.pyz`.
 - Whether MediaInfo is installed separately or included in selected packages.
 - Exact track matching algorithm and confidence thresholds.
 - Majority threshold for choosing a baseline, and how many track groups per type the Files sheet shows before folding the rest into the Tracks sheet.
