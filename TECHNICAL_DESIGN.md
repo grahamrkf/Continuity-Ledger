@@ -1,7 +1,7 @@
 # Continuity Ledger — Technical Design Document
 
 **Status:** Draft  
-**Version:** 0.3
+**Version:** 0.4
 
 ## 1. Architectural approach
 
@@ -35,7 +35,7 @@ Do not make the core import GUI modules or depend on command-line output intende
 ## 2. Proposed technology
 
 - **Language:** Python 3, with type hints.
-- **Desktop GUI:** PySide6 (Qt).
+- **Desktop GUI:** PySide6 (Qt 6), an optional dependency (`pip install continuity-ledger[gui]`). The CLI and the `.pyz` never import it.
 - **CLI:** argparse from the standard library, so the only Python dependency is openpyxl (installable from distribution packages without a virtual environment).
 - **Validation/models:** Pydantic or dataclasses, selected consistently.
 - **Local persistence:** SQLite, with a small migration mechanism.
@@ -65,6 +65,7 @@ src/continuity_ledger/
 │   ├── match_tracks.py
 │   ├── audit.py
 │   ├── compare.py
+│   ├── library_view.py       # catalog → groups → audit, per scope, no Qt
 │   ├── plan_operations.py
 │   └── execute_operations.py
 ├── infrastructure/
@@ -80,10 +81,15 @@ src/continuity_ledger/
 │   └── json.py
 ├── cli/
 │   └── main.py
-├── gui/
-│   ├── main.py
-│   ├── models/
-│   └── views/
+├── gui/                      # only package that imports Qt
+│   ├── app.py                # QApplication, main window, entry point
+│   ├── workers.py            # background audit / scan tasks
+│   ├── session.py            # GUI session file (reference files, profile, layout)
+│   ├── models/               # QAbstractItemModel adapters over core results
+│   │   ├── tree.py           # library → show → season
+│   │   ├── files.py          # file table with group sub-header rows
+│   │   └── issues.py         # issues grouped by priority
+│   └── views/                # widgets, delegates (track cells, markers)
 └── __main__.py
 ```
 
@@ -292,6 +298,28 @@ continuity-ledger tools
 
 The scan and audit commands never write next to the media; reports go only where the user points them. CLI editing (a later milestone) should require explicit target files and tracks, an explicit output/overwrite strategy, and should not bypass the same operation planner and validation used by the GUI.
 
+### Desktop GUI
+
+Section 5.6 of the software design describes what the GUI shows. Technically:
+
+**Layering.** `gui/` holds all Qt code. It calls one Qt-free service, `application/library_view.py`, which opens a catalog, lists libraries, shows and seasons, and returns `GroupAudit` results and issues for a scope with given options (reference files, profile, grouping overrides). The CLI's offline audit uses the same service, so the CLI and GUI cannot drift apart. Qt models (`QAbstractItemModel` subclasses) only adapt those results for display; they hold no audit logic.
+
+**Catalog access.** The GUI opens catalogs read-only (`sqlite3` URI `file:…?mode=ro`), so a copied catalog is never changed by viewing it, and a catalog on a read-only medium works. Only "Scan folder" opens it for writing, and only when the folder is reachable. A catalog whose schema is newer than the program is refused with a clear message; an older one is read if possible and never migrated silently.
+
+**Loading and live audits.** Opening a catalog reads the library/show/season structure and per-group file counts from SQL, which is fast. Audits run in a `QThreadPool` worker and stream results group by group, so the tree fills in priorities as they arrive. Results are kept in memory per group and recomputed only for the groups affected when the user changes a reference file, profile or grouping. Expected cost from the CLI measurements: about a second of audit work per 30,000 synthetic files, plus parsing raw probe output; the GUI must stay usable while a whole-library pass runs, and the first view (one show) should appear in under a second. To be measured on real catalogs during implementation.
+
+**File table.** One flat model with two row kinds: group sub-header rows and file rows. Sub-headers span the table (`setFirstColumnSpanned` in a `QTreeView`, or a custom delegate in a `QTableView`) and carry the group's own track column titles. Track cells are painted by a delegate from the structured track data (language, codec, channels, flags, outlier state), so the text stays compact and accessible text is generated from the same data. A `QSortFilterProxyModel` provides filtering and search; sorting is within groups, never across them.
+
+**Large views.** Uniform row heights and lazy data, so a library-wide view of tens of thousands of rows scrolls smoothly. Collapsed groups contribute only their sub-header row.
+
+**Session file.** A small SQLite file per catalog in the user's data directory (`~/.local/share/continuity-ledger/sessions/`), keyed by the catalog's path and library IDs. It stores reference files, grouping overrides, the chosen profile, comparison sets, and window layout. It never stores audit results, and it is personal data like the catalog. Deleting it resets the GUI choices only.
+
+**Media reachability.** For each library, the GUI checks whether its root exists and is readable (without listing it) at startup and on demand, and shows the result. Optional path mapping lets a library recorded as `/media/anime` be found at another mount point on another computer.
+
+**Export.** Exports call the existing report writers (`reports/xlsx.py`, `reports/text.py`) with the audit result of the current scope, in a worker with progress.
+
+**Settings.** Recent catalogs, profiles path and path mappings are stored in `~/.config/continuity-ledger/gui.toml`, not in Qt-specific registries, so they are readable and portable.
+
 ### Future Ledgarr integration
 
 Prefer direct use of the Python application/service layer when both applications run in a compatible environment. If process isolation, independent deployment, or versioning requires it, expose a local authenticated API or worker protocol. Do not make Ledgarr automate the GUI or parse human-readable CLI output.
@@ -339,13 +367,14 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 - Test files for missing metadata, unusual language tags, duplicate tracks, commentary, forced subtitles, and mixed codecs.
 - Failure injection for full disks, permission errors, interrupted subprocesses, and invalid output.
 - Verify that failed operations never destroy the original.
-- GUI tests for selection semantics and pending-operation review.
+- GUI tests with pytest-qt on the `offscreen` Qt platform, against a catalog built from invented fixtures: opening a catalog read-only, tree counts, sub-header rows, issue grouping and selection, reference-file and profile changes, and later pending-operation review. Most logic is tested through `library_view.py` without Qt.
 - Golden JSON fixtures for stable probe parsing.
 - Test media is small and generated (for example with FFmpeg test sources) or redistributable. Fixtures, examples and sample reports use invented show and movie titles only, and no real library data, scan output or spreadsheets from a user's library are committed to the repository.
 
 ## 15. Open technical decisions
 
-- Minimum supported Python and Qt versions.
+- Minimum supported Qt version (proposed: PySide6 6.5 LTS or newer, on Python 3.11+).
+- How the GUI is distributed on Linux: `pip install continuity-ledger[gui]` first; an AppImage or Flatpak later if wanted. PySide6 is too large to bundle in the `.pyz`.
 - Whether MediaInfo is installed separately or included in selected packages.
 - Exact track matching algorithm and confidence thresholds.
 - Majority threshold for choosing a baseline, and how many track groups per type the Files sheet shows before folding the rest into the Tracks sheet.

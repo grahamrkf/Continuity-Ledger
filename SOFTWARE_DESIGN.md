@@ -1,7 +1,7 @@
 # Continuity Ledger — Software Design Document
 
 **Status:** Draft  
-**Version:** 0.3  
+**Version:** 0.4  
 **License:** MIT
 
 ## 1. Purpose
@@ -137,6 +137,46 @@ Editing is secondary to auditing and is always deliberate:
   - Replace the source only after successful output validation, with backup safeguards.
 - For an output folder, the user chooses whether to write changed files only or all files in the set.
 
+### 5.6 Desktop GUI
+
+Added in v0.4. The GUI is a viewer over the library catalog first; editing comes later through the same queue and review rules as section 5.5.
+
+**Opening data.** The user opens a catalog file (`File → Open catalog`, or a recent one). The GUI never needs the media to show a library: a catalog copied to a laptop works exactly like the original, and nothing is written into it. When the library's media folders are reachable, a status indicator says so and media-only actions (re-scan a folder, play/reveal a file, edits) become available; when they are not, those actions are disabled with a reason, never hidden. A folder or single file can also be scanned straight into a new catalog from the GUI.
+
+**Main window.**
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Catalog: library.sqlite · offline · scanned 2 days ago     [Filter…] [Profile]│
+├───────────────────┬──────────────────────────────────────────────────────────┤
+│ Libraries         │ ▼ Example Show (2020) — 3 seasons · 2 high · 5 medium    │
+│ ▼ anime     ▲12   │   ▼ Season 01 — 12 files · baseline: jpn+eng · 1 outlier │
+│   ▼ Example Show  │     E01  1080p hevc │ jpn ★ aac 2.0 │ eng aac 2.0 │ eng ss│
+│       Season 01 ▲1│   ≠ E07  1080p hevc │ jpn ★ aac 2.0 │      —      │ eng ss│
+│       Season 02   │     …                                                    │
+│ ▶ cartoons  ▲4    │   ▶ Season 02 — 12 files · no differences                │
+│ ▶ shows           ├──────────────────────────────────────────────────────────┤
+│ ▶ movies          │ Issues (Season 01)  │ Details: E07                       │
+│                   │ ▲ High  Missing audio│ Video  hevc 10-bit 1080p SDR       │
+│                   │   eng · E07          │ Audio  #1 jpn aac 2.0 default      │
+│                   │ ● Medium …           │ Subs   #2 eng ass signs …          │
+└───────────────────┴──────────────────────┴───────────────────────────────────┘
+```
+
+- **Navigation tree** (left): library → show → season (or folder), each with its highest priority and issue count, so problem areas stand out without opening them. Selecting a node shows everything below it.
+- **File table** (centre): the Files sheet layout from section 10, with show and season **sub-headers** instead of repeated show/season columns. A sub-header names the group, its file count, its baseline (or "no common layout") and its issue counts, and collapses. Track columns are aligned per group, so columns can differ between seasons; each group's sub-header carries its own column titles when they change. Cells keep the compact track text, plus icons for default (★), forced, commentary and SDH, each with accessible text. Outlier cells use shading and the `≠` marker, as in the spreadsheet. Fixed row height, no wrapping, full values in tooltips and the details pane.
+- **Issues panel**: the selected scope's issues **grouped by priority** (critical, high, medium, low), each group collapsible, merged runs shown as "E04–E09". Selecting an issue selects its files in the table. Filters: priority, difference kind, library, language status, and text search over show and file names.
+- **Details pane**: every stream of the selected file with all its properties, its matched track group and why it matched, external subtitle files, catalog status (present, missing, unreadable; first seen, last changed) and the file's path.
+- **Overview** (start page for a catalog): issue counts by library and priority, the shows with the most high-priority issues, files changed or gone missing since the last scan, and unreadable files.
+
+**Live audits.** The audit runs from the catalog for what is shown, in the background, so the window stays responsive. Choices that change the result apply immediately and are not written to the catalog: pick a **reference file** for a group, switch the **language profile** on, off or to another profile, or regroup a folder. These choices are saved in a separate GUI session file (technical design, section 10, Desktop GUI), so they survive restarts and can be thrown away.
+
+**Comparison.** The user selects any files (across seasons or libraries, for example two versions of a movie) and opens them as a comparison set, shown in the same table with aligned tracks and the first file or a chosen one as reference.
+
+**Export.** The current scope (a season, a show, a library or a comparison set), with the current reference files and profile, can be exported to XLSX, CSV or JSON through the existing report writers, so the spreadsheet and the GUI always agree.
+
+**Not in the first GUI release.** Editing and the edit queue (until the editing core exists), playing media, and any network access. The GUI does not replace the CLI; every analysis it shows is also available from the CLI.
+
 ## 6. Track matching principles
 
 Track matching is a best-effort classification, not an assumption that track N in one file equals track N in another.
@@ -218,10 +258,11 @@ Editing commands require explicit arguments (target files, tracks and an output 
 
 The first release (CLI) is successful when a user can scan a library root, get a spreadsheet that shows each season's track layouts with outliers clearly marked and easy to read, and get the same results as JSON and CSV, without any media being modified.
 
-A later release adds the GUI and deliberate track edits: select specific files, queue supported edits, review the exact changes, execute them without damaging originals on failure, and record the result.
+The read-only GUI is successful when a user can open a copied catalog on another computer with no media access, find every high-priority issue in a library within a few clicks, see why a file is an outlier, and get the same results the CLI reports. A later release adds deliberate track edits: select specific files, queue supported edits, review the exact changes, execute them without damaging originals on failure, and record the result.
 
 ## 14. Release plan
 
-1. **Audit CLI:** scanning, probe cache, grouping, track matching, baselines and differences, XLSX/CSV/JSON reports.
-2. **Editing core:** operation plans, review output, metadata-only edits through MKVToolNix, then remux-based edits, all from the CLI.
-3. **Desktop GUI:** comparison table, file and track details, match correction, edit queue and review screen over the same core.
+1. **Audit CLI (0.1.0, released):** scanning, probe cache, catalog, grouping, track matching, baselines and differences, XLSX/CSV/JSON reports.
+2. **Desktop GUI, read-only (proposed 0.2):** open a catalog, navigation tree, file table with sub-headers, issues by priority, details, live audits with reference files and profiles, comparison sets, export (section 5.6). Moved ahead of editing in v0.4, pending confirmation, because it is useful on its own and needs no media access.
+3. **Editing core:** operation plans, review output, metadata-only edits through MKVToolNix, then remux-based edits, from the CLI.
+4. **GUI editing:** edit queue, review screen and match correction in the GUI, over the editing core.
