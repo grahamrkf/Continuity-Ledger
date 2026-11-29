@@ -11,7 +11,7 @@ It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Rad
 - Scan a library root, a show, or a season. Scanning is read-only.
 - Automatic grouping by show and season from the folder layout, with manual overrides and user-chosen comparison sets.
 - Equivalent audio and subtitle tracks are aligned across files even when codecs differ; missing tracks leave visible gaps.
-- Neutral consistency audit: each group is compared against its most common track layout, or a reference file you pick. Differences are reported as facts, not judged against language preferences.
+- Neutral consistency audit: each group is compared against its most common track layout, or a reference file you pick. Differences are reported as facts, not judged against language preferences unless you set an optional language profile.
 - Easy-to-read reports: fixed-width XLSX with one value per cell, an Issues sheet listing every difference, plus CSV and JSON.
 - Deliberate track edits (language, title, default/forced/commentary/hearing-impaired flags, order, add, extract, remove) where the container and tools support them. Nothing is re-encoded.
 - Every edit is reviewed before execution, written to a temporary output, validated, and recorded.
@@ -19,7 +19,7 @@ It works directly on folders and does not need Jellyfin, Plex, Emby, Sonarr, Rad
 
 ## What it is not
 
-Continuity Ledger is not a media-server replacement, library manager, downloader, transcoder, subtitle editor, or renamer. It does not set language policies or search for replacement releases; those belong to [Ledgarr](https://github.com/grahamrkf/ledgarr), which is planned to build on Continuity Ledger's engine.
+Continuity Ledger is not a media-server replacement, library manager, downloader, transcoder, subtitle editor, or renamer. Language profiles are optional and only report; it does not search for replacement releases or edit files to match a profile. Those belong to [Ledgarr](https://github.com/grahamrkf/ledgarr), which is planned to build on Continuity Ledger's engine.
 
 ## Privacy
 
@@ -64,6 +64,16 @@ Audit one show or season first; whole libraries take a while on the first run. P
 Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
 
 Extras folders (`Featurettes`, `Trailers`, `Extras`, `Behind The Scenes`, `Other` and similar) are skipped by default when they sit next to a movie or a show's season folders; add `--include-extras` to audit them too. A folder with one of those names directly in a library (for example a collection of shorts) is scanned as normal.
+
+### Language profiles (optional)
+
+By default the audit is neutral. To also check files against the languages you prefer:
+
+```
+./continuity-ledger audit /media/anime/Example\ Show --prefer jpn,eng --xlsx ~/reports/show.xlsx
+```
+
+The first language must be present; the others are secondary. Add `--expect-default eng` to also flag files where that language is not the default track. Each file gets a Language status (`dual`, `jpn only`, `eng only`, ...) and files lacking the first language are reported as high priority. For per-library settings, an expected default track, expected subtitles and per-show exceptions, copy `profiles.example.toml` to `~/.config/continuity-ledger/profiles.toml`; it is then used automatically (`--no-profiles` turns it off).
 
 ### Reading the report
 

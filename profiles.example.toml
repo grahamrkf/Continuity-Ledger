@@ -1,0 +1,23 @@
+# Continuity Ledger language profiles (optional).
+# Copy to ~/.config/continuity-ledger/profiles.toml, or pass --profiles PATH.
+# Without this file (or with --no-profiles) the audit is neutral.
+
+[profiles.english]
+primary = "eng"        # every file should have English audio
+default = "eng"        # ... and it should be the default track
+untagged = "eng"       # untagged audio counts as English
+
+[profiles.anime]
+primary = "jpn"        # the original language must be present
+secondary = ["eng"]    # files with both are "dual"; English only is flagged
+
+# Which profile applies to which folder (longest matching prefix wins).
+[libraries]
+"/media/cartoons" = "english"
+"/media/shows" = "english"
+"/media/anime" = "anime"
+
+# Per-show changes, by show folder name (the [tvdb-...] part may be left out).
+[shows]
+"Example Donghua (2020)" = { primary = "chi" }
+"Example Western Anime (2019)" = "english"

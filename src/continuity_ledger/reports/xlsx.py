@@ -109,7 +109,7 @@ def _write_overview(ws, table: tables.Overview) -> None:
         cell.fill = DIFF_FILL
         cell.font = DIFF_FONT
     ws.row_dimensions[1].height = ROW_HEIGHT + 3
-    ws.freeze_panes = "C2"
+    ws.freeze_panes = "D2" if "language" in keys else "C2"
     if table.rows:
         ws.auto_filter.ref = f"A1:{get_column_letter(len(table.columns))}{len(table.rows) + 1}"
 
@@ -137,10 +137,14 @@ def _legend(ws, result: AuditResult) -> None:
         ("Status column", "ok = matches its group's baseline; crit / high / med / low n = n issues, the most"
                           " important of which has that priority (see Issues); no baseline = no clear majority"
                           " layout; single = only file in its group; inventory = single files, not compared"),
-        ("Priority", "critical: unreadable or much shorter than the season. high: missing an audio track, a"
-                     " main subtitle track or audio channels the season has. medium: codec, video, order, tag and"
-                     " title disagree. low: default flag, extra tracks, language read from title, or tracks missing"
-                     " only from the season's most recent episodes"),
+        ("Priority", "critical: unreadable. high: much shorter than the season, missing an audio track, the"
+                     " season's main subtitle or audio channels the season has, lacks the profile's preferred"
+                     " audio. medium: codec, video, order, tag and title disagree, missing additional subtitle"
+                     " languages, preferred audio not default. low: default flag, extra tracks, language read"
+                     " from title, untagged instead of tagged audio, the show's most recent undubbed episodes"),
+        ("Language profile", str(", ".join(result.meta.get("profiles") or []) or "none (neutral audit)")),
+        ("Language column", "only with a language profile: dual = primary and secondary audio; jpn only /"
+                            " eng only = just that language; untagged = only untagged audio; no eng = only other languages"),
         ("Issues sheet", "sorted by priority; consecutive episodes with the same difference are one row."
                          " The CSV issues file lists every file separately"),
         ('"English"', "the language tag is missing; the language was read from the track title"),

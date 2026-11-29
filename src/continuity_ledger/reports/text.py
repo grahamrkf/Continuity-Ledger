@@ -59,6 +59,8 @@ def to_json(result: AuditResult) -> dict:
                     "bitrate": m.bitrate,
                     "streams": [asdict(s) for s in m.streams],
                     "track_groups": {k: s.index for k, s in audit.assignments[m.relative_path].items()},
+                    "language_status": audit.language_status.get(m.relative_path),
+                    "profile": audit.profiles.get(m.relative_path),
                 }
                 for m in audit.group.files
             ],

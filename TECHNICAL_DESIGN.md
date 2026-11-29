@@ -1,7 +1,7 @@
 # Continuity Ledger — Technical Design Document
 
 **Status:** Draft  
-**Version:** 0.2
+**Version:** 0.3
 
 ## 1. Architectural approach
 
@@ -175,7 +175,7 @@ Additional per-file facts: a file much shorter than the group's median duration 
 
 **Extras folders.** Folders named like Jellyfin/Plex extras (`Featurettes`, `Extras`, `Shorts`, `Other`, ...) are skipped only when they sit next to main content (video files or season folders). The same name directly in a library is treated as content. Skipped folders are listed after the scan. A file that ffprobe cannot read is tried once more before it is reported as unreadable.
 
-The audit is descriptive. It contains no language preferences and never marks a value as wrong in isolation, only as different from the baseline. Results are deterministic for identical inputs.
+The audit is descriptive. It contains no language preferences and never marks a value as wrong in isolation, only as different from the baseline. Language profiles (section 6d) are a separate, optional layer on top. Results are deterministic for identical inputs.
 
 ## 6c. Reports
 
@@ -183,7 +183,7 @@ All reports are generated from the same audit result.
 
 **XLSX layout (openpyxl)**
 
-- **Files sheet (concise, for reading):** one row per file. Frozen columns: Status and a short Episode name (the file name minus the text every file in the group shares at the start and the bracketed release tags they share at the end; for season groups a redundant absolute number after `SxxEyy` is dropped). Then one Video cell (`1080p · hevc 10-bit · SDR`), one cell per audio track group (`jpn · aac · 2.0 · default`) and per subtitle track group (`eng · signs · ass`), length, size, and at the end show, season, full file name and relative path. A file without a track group shows a grey `—`. Groups are banded alternately. The XLSX is the human view; the JSON and CSV keep one value per field for processing.
+- **Files sheet (concise, for reading):** one row per file. Frozen columns: Status, Language (only when a language profile applies) and a short Episode name (the file name minus the text every file in the group shares at the start and the bracketed release tags they share at the end; for season groups a redundant absolute number after `SxxEyy` is dropped). Then one Video cell (`1080p · hevc 10-bit · SDR`), one cell per audio track group (`jpn · aac · 2.0 · default`) and per subtitle track group (`eng · signs · ass`), length, size, and at the end show, season, full file name and relative path. A file without a track group shows a grey `—`. Groups are banded alternately. The XLSX is the human view; the JSON and CSV keep one value per field for processing.
 - **Issues sheet:** one row per Difference: group, file, kind, track group, baseline value, file value.
 - **Tracks sheet:** long format, one row per stream (file, type, index, language, title, codec, channels, flags, matched track group, match confidence). This holds files with very many subtitle tracks without widening the Files sheet.
 - **Summary sheet:** one row per group with its own column widths: file count, distinct layouts, files with differences, baseline source.
@@ -197,6 +197,20 @@ Very wide track layouts (many subtitle track groups) are capped in the Files she
 **JSON:** a versioned schema (`schema_version`) containing scan metadata, files, streams, track groups, groups, baselines and differences. It is independent of the internal database schema and is the interface for scripts and Ledgarr.
 
 Paths in reports are relative to the scan root by default; absolute paths are optional.
+
+## 6d. Language profiles (optional)
+
+Off unless a profile applies. Profiles live in a TOML file (default `~/.config/continuity-ledger/profiles.toml`, or `--profiles PATH`; `profiles.example.toml` in the repository). `--prefer jpn,eng` defines one profile on the command line (`--expect-default LANG` adds the default-track check), `--profile NAME` applies one profile from the file to every file, and `--no-profiles` turns profiles off.
+
+A profile has `primary` (required audio language), `secondary` (optional audio languages), `default` (optional expected default audio language), `subtitles` (optional expected subtitle languages) and `untagged` (optional language that untagged audio counts as). `[libraries]` maps folder prefixes to profiles (longest match wins). `[shows]` maps a show folder name, with or without its `[tvdb-...]` tag, to a profile name or field overrides, for example a different primary language for a show that is not originally Japanese.
+
+For each file the profile gives a **language status** from its main audio tracks: `dual` (primary and one secondary), `multi` (more than one secondary), `jpn only` (primary only), `eng only` (a secondary only), `untagged` (only untagged audio, probably the primary language without a tag), `no jpn` (another language only), or `ok` for a profile without secondaries. Differences:
+
+- `pref_missing_audio` (high): the primary language is missing, for example English-only anime or a cartoon with only Dutch audio. Low when the only audio is untagged.
+- `pref_default` (medium): the expected default language is present but is not the default track.
+- `pref_missing_subtitle` (low): an expected subtitle language is missing.
+
+A file that has the primary language only is not an issue; its status is shown. Profile checks do not change baselines, grouping or the neutral differences. Ledgarr may reuse the profiles and statuses and adds the actions: searching for and grabbing replacements.
 
 ## 7. External tool adapters
 

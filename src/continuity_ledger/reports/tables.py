@@ -239,6 +239,8 @@ KIND_TEXT = {
     "duration_short": "much shorter than the rest", "unreadable": "cannot be read",
     "language_from_title": "language read from title", "language_title_conflict": "tag and title disagree",
     "missing_in_show": "missing audio track",
+    "pref_missing_audio": "lacks preferred audio", "pref_default": "preferred audio not default",
+    "pref_missing_subtitle": "lacks preferred subtitle",
 }
 
 _EPISODE = re.compile(r"^S(\d+)E(\d+)(?:-?E(\d+))?", re.IGNORECASE)
@@ -345,6 +347,7 @@ def summary_table(result: AuditResult) -> Table:
         Column("flagged", "Files differing", 15, "number"),
         Column("highest", "Highest", 9),
         Column("audio_langs", "Audio languages (files)", 26),
+        Column("language", "Language profile (files)", 30),
         Column("what", "What differs (files)", 40),
         Column("layouts", "Track layouts", 13, "number"),
         Column("baseline_source", "Baseline", 11),
@@ -365,8 +368,9 @@ def summary_table(result: AuditResult) -> Table:
             for lang in {s.language for s in media.streams_of("audio")}:
                 langs[lang] += 1
         audio_langs = ", ".join(f"{lang} {n}" for lang, n in langs.most_common())
+        statuses = ", ".join(f"{st} {n}" for st, n in Counter(audit.language_status.values()).most_common())
         table.rows.append([
-            audit.group.key, audit.group.how, len(audit.group.files), flagged, highest, audio_langs, what,
+            audit.group.key, audit.group.how, len(audit.group.files), flagged, highest, audio_langs, statuses, what,
             len(audit.layouts),
             audit.baseline_source, audit.baseline_layout or "", "; ".join(others),
         ])
@@ -537,8 +541,11 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
     # Only as many track columns as the report needs, up to the limits.
     audio_slots = max(1, min(audio_slots, max((len(a.track_groups["audio"]) for a in result.groups), default=0)))
     sub_slots = max(1, min(sub_slots, max((len(a.track_groups["subtitle"]) for a in result.groups), default=0)))
-    columns = [
-        Column("status", "Status", 8),
+    with_language = any(a.language_status for a in result.groups)
+    columns = [Column("status", "Status", 8)]
+    if with_language:
+        columns.append(Column("language", "Language", 10))
+    columns += [
         Column("episode", "Episode", 34),
         Column("show", "Show", 22),
         Column("season", "Season", 10),
@@ -569,6 +576,7 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
             level, count = levels.get(media.relative_path, (None, 0))
             row: dict[str, object] = {
                 "status": status_text(audit, level, count),
+                "language": audit.language_status.get(media.relative_path, ""),
                 "episode": short,
                 "video": video_text(media),
                 "duration": _duration(media.duration),

@@ -10,6 +10,9 @@ from pathlib import Path
 
 from continuity_ledger import __version__
 from continuity_ledger.application.audit import AuditOptions, audit_scan
+from continuity_ledger.application.preferences import (
+    ProfileError, ProfileSet, default_profiles_path, load_profiles, profile_from_prefer,
+)
 from continuity_ledger.application.scan import DEFAULT_EXTENSIONS, ScanOptions, scan
 from continuity_ledger.infrastructure import ffprobe
 from continuity_ledger.infrastructure.cache import NullCache, ProbeCache, default_cache_path
@@ -59,6 +62,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--sub-slots", type=int, default=4, help="subtitle track groups shown per row")
     p_audit.add_argument("--no-codecs", action="store_true", help="do not compare codecs and channels")
     p_audit.add_argument("--no-video", action="store_true", help="do not compare video properties")
+    p_audit.add_argument("--prefer", metavar="LANGS",
+                         help="check audio languages: the first must be present, the rest are secondary "
+                              "(e.g. --prefer eng, or --prefer jpn,eng for dual audio anime)")
+    p_audit.add_argument("--expect-default", metavar="LANG",
+                         help="with --prefer: also report files where LANG is present but not the default audio")
+    p_audit.add_argument("--profile", metavar="NAME",
+                         help="use this profile from the profiles file for every file")
+    p_audit.add_argument("--profiles", type=Path, metavar="PATH",
+                         help=f"language profiles file (default {default_profiles_path()}, used if it exists)")
+    p_audit.add_argument("--no-profiles", action="store_true",
+                         help="ignore language profiles: neutral audit only")
     p_audit.add_argument("--allow-output-in-root", action="store_true",
                          help="allow writing reports inside the scanned folder")
 
@@ -126,7 +140,31 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
+def _profiles(args: argparse.Namespace) -> ProfileSet | None:
+    """Language profiles for this run, or None for the neutral audit."""
+    if args.no_profiles:
+        return None
+    if args.prefer:
+        return ProfileSet(forced=profile_from_prefer(args.prefer, args.expect_default))
+    path = args.profiles or default_profiles_path()
+    if not path.exists():
+        if args.profiles or args.profile:
+            raise ProfileError(f"profiles file {path} does not exist")
+        return None
+    profiles = load_profiles(path)
+    if args.profile:
+        if args.profile not in profiles.profiles:
+            raise ProfileError(f"no profile named {args.profile!r} in {path}")
+        profiles.forced = profiles.profiles[args.profile]
+    return profiles
+
+
 def cmd_audit(args: argparse.Namespace) -> int:
+    try:
+        profiles = _profiles(args)
+    except ProfileError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     outputs = [p for p in (args.xlsx, args.csv, args.json) if p is not None]
     scan_dir = args.root if args.root.is_dir() else args.root.parent
     if not args.allow_output_in_root:
@@ -138,7 +176,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
                 return 2
     result = audit_scan(_run_scan(args), AuditOptions(
         grouping=args.grouping, reference=args.reference,
-        compare_codecs=not args.no_codecs, compare_video=not args.no_video,
+        compare_codecs=not args.no_codecs, compare_video=not args.no_video, profiles=profiles,
     ))
     result.meta["generated"] = datetime.now().isoformat(timespec="seconds")
     for line in summary_lines(result):

@@ -13,6 +13,7 @@ from statistics import median
 
 from continuity_ledger.application.group import group_files
 from continuity_ledger.application.match_tracks import TRACK_TYPES, match_group
+from continuity_ledger.application.preferences import ProfileSet, check_preferences
 from continuity_ledger.application.scan import ScanResult
 from continuity_ledger.domain.languages import language_from_title, same_language
 from continuity_ledger.domain.models import (
@@ -28,6 +29,7 @@ class AuditOptions:
     reference: str | None = None  # substring of a file name used as the baseline in its group
     compare_codecs: bool = True
     compare_video: bool = True
+    profiles: "ProfileSet | None" = None  # optional language profiles; None keeps the audit neutral
 
 
 def clear_majority(values: list[str]) -> str | None:
@@ -361,11 +363,14 @@ def audit_scan(scan: ScanResult, options: AuditOptions | None = None) -> AuditRe
         audit = audit_group(g, options, deferred.get(g.key, set()))
         if audit.baseline_source != "inventory":
             audit.differences.extend(show_diffs.get(g.key, []))
+        if options.profiles is not None and not options.profiles.empty:
+            check_preferences(audit, options.profiles)
         audits.append(audit)
     return AuditResult(
         root=scan.root,
         groups=audits,
         unreadable=scan.unreadable,
         meta={"grouping": options.grouping, "reference": options.reference,
-              "skipped_extras": list(getattr(scan, "skipped_extras", []))},
+              "skipped_extras": list(getattr(scan, "skipped_extras", [])),
+              "profiles": sorted({name for a in audits for name in a.profiles.values()})},
     )
