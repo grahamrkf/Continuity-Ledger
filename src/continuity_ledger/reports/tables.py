@@ -258,8 +258,13 @@ def episode_range(labels: list[str]) -> str:
         if span != covered:
             if len(labels) <= 6:
                 return f"{first}, " + ", ".join("E" + m.group(2) for m in numbers[1:])
-            return f"{first} to {last} ({covered} of {span} episodes)"
-    return f"{first} to {last}"
+            return f"{first} to {_last_episode(last)} ({covered} of {span} episodes)"
+    return f"{first} to {_last_episode(last)}"
+
+
+def _last_episode(label: str) -> str:
+    """End a range on a single episode: "S05E17-E19" becomes "S05E19"."""
+    return re.sub(r"^(S\d+E)\d+-?E(?=\d)", r"\1", label, flags=re.IGNORECASE)
 
 
 @dataclass

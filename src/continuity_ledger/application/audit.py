@@ -14,7 +14,7 @@ from statistics import median
 from continuity_ledger.application.group import group_files
 from continuity_ledger.application.match_tracks import TRACK_TYPES, match_group
 from continuity_ledger.application.scan import ScanResult
-from continuity_ledger.domain.languages import language_from_title
+from continuity_ledger.domain.languages import language_from_title, same_language
 from continuity_ledger.domain.models import (
     AuditResult, Difference, GroupAudit, MediaFile, MediaGroup, Stream, TrackGroup,
 )
@@ -145,15 +145,20 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
         # a track only a few files have is extra. Exactly half is not reported.
         n = len(files)
         for kind in TRACK_TYPES:
-            for tg in track_groups[kind]:
+            for rank, tg in enumerate(track_groups[kind]):
                 if tg.id in deferred:
                     continue
                 holders = {m.relative_path for m in files if tg.id in assignments[m.relative_path]}
                 subject = f"{kind} {tg.label}"
+                # Track groups are ordered most common first; the first subtitle group is the
+                # season's main subtitle, the rest are additional languages.
+                expected = f"present in {len(holders)} of {n}"
+                if kind == "subtitle" and rank > 0:
+                    expected += ", additional"
                 for media in files:
                     has = media.relative_path in holders
                     if len(holders) * 2 > n and not has:
-                        diff(media, "missing_track", subject, f"present in {len(holders)} of {n}", "missing")
+                        diff(media, "missing_track", subject, expected, "missing")
                     elif len(holders) * 2 < n and has:
                         diff(media, "extra_track", subject, f"absent in {n - len(holders)} of {n}", "present")
 
@@ -253,7 +258,7 @@ def _file_facts(audit: GroupAudit, labels: dict[str, str]) -> None:
                 audit.differences.append(Difference(
                     audit.group.key, media.relative_path, "language_from_title", subject,
                     "language tag", f'untagged, title "{stream.title}"'))
-            elif title_language and stream.language not in ("und", title_language):
+            elif title_language and stream.language != "und" and not same_language(stream.language, title_language):
                 audit.differences.append(Difference(
                     audit.group.key, media.relative_path, "language_title_conflict", subject,
                     f"tag {stream.language}", f'title "{stream.title}"'))
@@ -261,6 +266,7 @@ def _file_facts(audit: GroupAudit, labels: dict[str, str]) -> None:
 
 DUB_TAIL_SHARE = 0.75  # the show's latest episodes: a final stretch where at least 75% lack the track
 RECENT = "missing, recent episodes"
+UNTAGGED = "und"
 
 
 def _main_audio(media: MediaFile) -> set[str]:
@@ -311,11 +317,18 @@ def show_audio_differences(groups: list[MediaGroup]) -> tuple[dict[str, set[str]
             for g in seasons:
                 deferred[g.key].add(key)
             missing = {i for i, langs in enumerate(languages) if lang not in langs}
-            tail = _tail_start(missing, n)
+            # An untagged track where the show has a tagged one (or the reverse) is most likely
+            # the same audio with a missing or added tag: reported, but low and not as a gap.
+            swapped = {i for i in missing if (UNTAGGED in languages[i]) != (lang == UNTAGGED)
+                       and languages[i]}
+            tail = _tail_start(missing - swapped, n)
             baseline = f"show: {count} of {n} episodes"
             for i in sorted(missing):
                 g, media = episodes[i]
-                actual = RECENT if tail is not None and i >= tail else "missing"
+                if i in swapped:
+                    actual = "untagged audio instead" if lang != UNTAGGED else "tagged audio instead"
+                else:
+                    actual = RECENT if tail is not None and i >= tail else "missing"
                 found[g.key].append(Difference(g.key, media.relative_path, "missing_in_show",
                                                f"audio {lang}", baseline, actual))
     return deferred, found

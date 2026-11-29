@@ -111,3 +111,31 @@ def test_episode_range_shows_gaps():
     assert episode_range(["S00E28", "S00E29", "S00E31", "S00E32"]) == "S00E28, E29, E31, E32"
     assert episode_range(["S01E59", "S01E60-E61", "S01E62"]) == "S01E59 to S01E62"
     assert episode_range([f"S01E{n:02d}" for n in range(1, 20) if n != 7]) == "S01E01 to S01E19 (18 of 19 episodes)"
+
+
+def test_untagged_audio_where_the_show_has_english_is_low():
+    files = [ep(1, n) for n in range(1, 9)]
+    files[3] = media("Example Show - S01E04.mkv", [audio("jpn", default=True), audio("und"), sub("eng")],
+                     folder=f"{SHOW}/Season 01")
+    issues = [i for i in build_issues(audit(files)) if i.kind == "missing_in_show"]
+    assert {(i.priority, i.subject, i.actual) for i in issues} == {("low", "audio eng", "untagged audio instead")}
+
+
+def test_missing_additional_subtitle_languages_are_medium():
+    def f(n, extra):
+        return media(f"e{n}.mkv", [audio("jpn"), sub("eng")] + [sub(x) for x in extra])
+    files = [f(1, ["ger", "spa"]), f(2, ["ger"]), f(3, ["ger", "ita"]), f(4, ["fre"])]
+    group = MediaGroup(key="x/Season 01", show="x", season="Season 01", how="folder", files=files)
+    from continuity_ledger.domain.models import AuditResult
+    issues = build_issues(AuditResult(root="/x", groups=[audit_group(group, AuditOptions())]))
+    assert {(i.priority, i.subject) for i in issues if i.kind == "missing_track"} == {("medium", "subtitle ger")}
+
+
+def test_norwegian_bokmal_tag_matches_norwegian_title():
+    files = [media(f"e{i}.mkv", [audio("jpn"), sub("nob", title="Norwegian")]) for i in range(3)]
+    group = MediaGroup(key="x/Season 01", show="x", season="Season 01", how="season", files=files)
+    assert not [d for d in audit_group(group, AuditOptions()).differences if d.kind == "language_title_conflict"]
+
+
+def test_range_ends_on_a_single_episode():
+    assert episode_range(["S05E16", "S05E17-E19"]) == "S05E16 to S05E19"

@@ -36,12 +36,14 @@ def priority_of(diff: Difference) -> str:
     if kind == "duration_short":
         return "high"
     if kind == "missing_in_show":
-        return "low" if diff.actual.startswith("missing, recent") else "high"
+        return "high" if diff.actual == "missing" else "low"
     if kind == "missing_track":
         if subject.startswith("audio "):
             return "high"
-        role = subject.split(" ")[2] if len(subject.split(" ")) > 2 else "main"
-        return "high" if role in ("main",) or role.startswith("#") else "medium"
+        words = subject.split(" ")
+        if diff.baseline.endswith(", additional") or len(words) > 2:
+            return "medium"  # an additional subtitle language, a second track, signs, forced, SDH, ext
+        return "high"
     if kind == "channels_differs":
         base, actual = _channel_count(diff.baseline), _channel_count(diff.actual)
         if base is not None and actual is not None and actual > base:
@@ -90,7 +92,7 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
             probe = Difference(audit.group.key, "", kind, subject, baseline, actual)
             level = priority_of(probe)
             note = ""
-            if kind == "missing_in_show" and level == "low":
+            if kind == "missing_in_show" and actual.startswith("missing, recent"):
                 note = SHOW_LATEST_NOTE
             elif (kind == "missing_track" and subject.startswith("audio ") and run[-1] == last
                   and len(run) >= 2 and run[0] > 0):

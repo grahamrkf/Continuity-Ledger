@@ -51,8 +51,17 @@ LANGUAGE_NAMES = {
     "polish": "pol", "turkish": "tur", "swedish": "swe", "norwegian": "nor", "danish": "dan",
     "finnish": "fin", "thai": "tha", "vietnamese": "vie", "indonesian": "ind", "hebrew": "heb",
     "greek": "gre", "czech": "cze", "hungarian": "hun", "romanian": "rum", "ukrainian": "ukr",
-    "malay": "may", "tagalog": "tgl", "filipino": "fil",
+    "malay": "may", "tagalog": "tgl", "filipino": "fil", "bokmal": "nob", "bokmål": "nob",
+    "nynorsk": "nno",
 }
+
+# Codes that name the same language for matching a tag against a title.
+_SAME = {"nob": "nor", "nno": "nor"}
+
+
+def same_language(a: str, b: str) -> bool:
+    """True when two normalized codes name the same language (``nob`` and ``nor``)."""
+    return _SAME.get(a, a) == _SAME.get(b, b)
 
 _NAME_BY_CODE = {}
 for _name, _code in LANGUAGE_NAMES.items():
