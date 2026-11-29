@@ -28,6 +28,11 @@ class Stream:
     hearing_impaired: bool = False
     visual_impaired: bool = False
     role: str = "main"  # derived: main, commentary, descriptive, forced, sdh, signs
+    role_source: str = "flags"  # flags, title, or size (signs guessed from a much smaller event count)
+    language_source: str = "tag"  # tag, or title when an untagged track's title names a language
+    frames: int | None = None  # subtitle events / packets, from muxer statistics tags when present
+    external: bool = False  # a separate file next to the video (e.g. "Episode.en.srt")
+    external_path: str | None = None
 
     @property
     def flags(self) -> str:
@@ -43,6 +48,8 @@ class Stream:
             parts.append("HI")
         if self.visual_impaired:
             parts.append("VI")
+        if self.external:
+            parts.append("EXT")
         return " ".join(parts)
 
 

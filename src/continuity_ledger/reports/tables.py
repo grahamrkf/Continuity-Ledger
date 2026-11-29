@@ -11,6 +11,8 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+from continuity_ledger.application.issues import PRIORITIES, build_issues, file_levels
+from continuity_ledger.domain.languages import LANGUAGE_NAMES, language_from_title, language_name
 from continuity_ledger.domain.models import AuditResult, GroupAudit, MediaFile, Stream
 
 MISSING = "—"
@@ -99,8 +101,9 @@ def files_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4) -
     table = Table(columns)
     keys = [c.key for c in columns]
     for audit in result.groups:
+        levels = file_levels(audit)
         for media in audit.group.files:
-            row, marks = _file_row(audit, media, audio_slots, sub_slots)
+            row, marks = _file_row(audit, media, audio_slots, sub_slots, levels)
             index = len(table.rows)
             table.rows.append([row.get(k, "") for k in keys])
             table.marked.update((index, k) for k in marks)
@@ -109,12 +112,13 @@ def files_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4) -
     return table
 
 
-def _file_row(audit: GroupAudit, media: MediaFile, audio_slots: int, sub_slots: int):
+def _file_row(audit: GroupAudit, media: MediaFile, audio_slots: int, sub_slots: int,
+              levels: dict[str, tuple[str, int]]):
     diffs = audit.differences_for(media.relative_path)
     video = media.video
     assigned = audit.assignments[media.relative_path]
     row: dict[str, object] = {
-        "status": _status(audit, len(diffs)),
+        "status": status_text(audit, *levels.get(media.relative_path, (None, 0))),
         "group": audit.group.key,
         "show": audit.group.show,
         "season": audit.group.season,
@@ -195,20 +199,83 @@ def _status(audit: GroupAudit, diffs: int) -> str:
     return "ok" if audit.baseline_source != "none" else "no baseline"
 
 
+LEVEL_SHORT = {"critical": "crit", "high": "high", "medium": "med", "low": "low"}
+
+
+def status_text(audit: GroupAudit, level: str | None, count: int) -> str:
+    if level:
+        return f"{LEVEL_SHORT[level]} {count}"
+    if audit.baseline_source == "inventory":
+        return "inventory"
+    if audit.baseline_source == "single":
+        return "single"
+    return "ok" if audit.baseline_source != "none" else "no baseline"
+
+
 def issues_table(result: AuditResult) -> Table:
+    """One row per difference per file (CSV detail)."""
     table = Table([
+        Column("priority", "Priority", 9),
         Column("group", "Group", 30),
         Column("file", "File", 40),
         Column("kind", "Kind", 16),
         Column("subject", "What", 26),
         Column("baseline", "Baseline", 24),
         Column("actual", "This file", 24),
+        Column("note", "Note", 40),
         Column("path", "Relative path", 60),
     ])
+    for issue in build_issues(result):
+        for path in issue.files:
+            table.rows.append([issue.priority, issue.group, path.replace("\\", "/").rsplit("/", 1)[-1],
+                               issue.kind, issue.subject, issue.baseline, issue.actual, issue.note, path])
+    return table
+
+
+KIND_TEXT = {
+    "missing_track": "missing track", "extra_track": "extra track", "default_differs": "different default",
+    "order_differs": "different track order", "codec_differs": "different codec",
+    "channels_differs": "different channels", "video_differs": "different video",
+    "duration_short": "much shorter than the rest", "unreadable": "cannot be read",
+    "language_from_title": "language read from title", "language_title_conflict": "tag and title disagree",
+}
+
+
+@dataclass
+class IssueSheet(Table):
+    priority_col: str = "priority"
+
+
+def issue_summary_table(result: AuditResult) -> IssueSheet:
+    """XLSX Issues sheet: sorted by priority, consecutive files with the same difference merged."""
+    table = IssueSheet([
+        Column("priority", "Priority", 9),
+        Column("show", "Show", 26),
+        Column("season", "Season", 10),
+        Column("episodes", "Episodes", 18),
+        Column("count", "Files", 6, "number"),
+        Column("what", "What", 26),
+        Column("subject", "Track / property", 24),
+        Column("baseline", "Season has", 22),
+        Column("actual", "These files", 26),
+        Column("note", "Note", 44),
+    ])
+    labels: dict[str, str] = {}
     for audit in result.groups:
-        for d in audit.differences:
-            table.rows.append([d.group, d.file.replace("\\", "/").rsplit("/", 1)[-1], d.kind,
-                               d.subject, d.baseline, d.actual, d.file])
+        names = short_names([m.name for m in audit.group.files])
+        if audit.group.how == "season":
+            names = [_ABSOLUTE.sub(r"\1 - ", n) for n in names]
+        for media, name in zip(audit.group.files, names):
+            labels[media.relative_path] = name.split(" - ", 1)[0] if " - " in name else name
+    for issue in build_issues(result):
+        first = labels.get(issue.files[0], issue.files[0].replace("\\", "/").rsplit("/", 1)[-1])
+        last = labels.get(issue.files[-1], "")
+        episodes = first if issue.count == 1 else f"{first} – {last}"
+        table.rows.append([
+            issue.priority, display_show(issue.show) if issue.show else issue.group, issue.season, episodes,
+            issue.count, KIND_TEXT.get(issue.kind, issue.kind), issue.subject, issue.baseline, issue.actual,
+            issue.note,
+        ])
     return table
 
 
@@ -225,6 +292,7 @@ def tracks_table(result: AuditResult) -> Table:
         Column("codec", "Codec", 11),
         Column("ch", "Ch", 9),
         Column("flags", "Flags", 8),
+        Column("events", "Events", 8, "number"),
         Column("title", "Title", 40),
     ])
     for audit in result.groups:
@@ -236,9 +304,11 @@ def tracks_table(result: AuditResult) -> Table:
                     continue
                 table.rows.append([
                     audit.group.key, media.name, s.type, s.index,
-                    labels.get(by_stream.get(s.index, ""), ""), s.language if s.type != "video" else "",
+                    labels.get(by_stream.get(s.index, ""), ""),
+                    "" if s.type == "video" else (f"{s.language} (title)" if s.language_source == "title" else s.language),
                     s.raw_language or "", "" if s.role == "main" else s.role, s.codec or "",
-                    _channels(s) if s.type == "audio" else "", s.flags, s.title or "",
+                    _channels(s) if s.type == "audio" else "", s.flags,
+                    s.frames if s.type == "subtitle" and s.frames is not None else "", s.title or "",
                 ])
     return table
 
@@ -249,6 +319,8 @@ def summary_table(result: AuditResult) -> Table:
         Column("how", "Grouped by", 11),
         Column("files", "Files", 7, "number"),
         Column("flagged", "Files differing", 15, "number"),
+        Column("highest", "Highest", 9),
+        Column("audio_langs", "Audio languages (files)", 26),
         Column("what", "What differs (files)", 40),
         Column("layouts", "Track layouts", 13, "number"),
         Column("baseline_source", "Baseline", 11),
@@ -262,8 +334,16 @@ def summary_table(result: AuditResult) -> Table:
         for subject in {(d.file, d.subject) for d in audit.differences}:
             per_subject[subject[1]] += 1
         what = ", ".join(f"{subj} ({n})" for subj, n in per_subject.most_common())
+        levels = {level for level, _ in file_levels(audit).values()}
+        highest = next((p for p in PRIORITIES if p in levels), "")
+        langs = Counter()
+        for media in audit.group.files:
+            for lang in {s.language for s in media.streams_of("audio")}:
+                langs[lang] += 1
+        audio_langs = ", ".join(f"{lang} {n}" for lang, n in langs.most_common())
         table.rows.append([
-            audit.group.key, audit.group.how, len(audit.group.files), flagged, what, len(audit.layouts),
+            audit.group.key, audit.group.how, len(audit.group.files), flagged, highest, audio_langs, what,
+            len(audit.layouts),
             audit.baseline_source, audit.baseline_layout or "", "; ".join(others),
         ])
         if flagged:
@@ -326,7 +406,10 @@ def channel_text(stream: Stream) -> str:
         if base and base[0].isdigit():
             return base
         return layout
-    return f"{stream.channels}ch" if stream.channels else ""
+    by_count = {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}
+    if stream.channels:
+        return by_count.get(stream.channels, f"{stream.channels}ch")
+    return ""
 
 
 SHORT_CODECS = {
@@ -339,8 +422,34 @@ def short_codec(codec: str | None) -> str:
     return SHORT_CODECS.get(codec or "", codec or "")
 
 
+_NOISE = {
+    "sub", "subs", "subtitle", "subtitles", "dub", "dubbed", "audio", "original", "track", "full",
+    "dialogue", "stereo", "surround", "mono", "aac", "ac3", "eac3", "dts", "flac", "opus", "truehd",
+    "atmos", "lpcm", "pcm", "mp3", "ddp", "dd", "srt", "ass", "ssa", "pgs", "sup", "signs", "songs",
+    "forced", "sdh", "cc", "commentary", "hi", "default", "ma", "hd", "x", "and", "the", "ch",
+}
+
+
+def informative_title(stream: Stream) -> str | None:
+    """The track title, when it says something the cell does not already show."""
+    title = (stream.title or "").strip()
+    if not title:
+        return None
+    words = re.findall(r"[^\W\d_]+", title.casefold())
+    own = {stream.language}
+    named = language_from_title(title)
+    leftover = [w for w in words if w not in _NOISE and not (LANGUAGE_NAMES.get(w) in own)]
+    if named and named != stream.language:
+        return title  # the title names a different language than the tag
+    return title if leftover else None
+
+
 def track_text(stream: Stream) -> str:
-    parts = [stream.language]
+    if stream.language_source == "title":
+        name = language_from_title(stream.title)
+        parts = [f'"{language_name(name) or stream.title}"']
+    else:
+        parts = [stream.language]
     if stream.role != "main":
         parts.append(stream.role)
     if stream.codec:
@@ -355,12 +464,19 @@ def track_text(stream: Stream) -> str:
         parts.append("forced")
     if stream.hearing_impaired and stream.role != "sdh":
         parts.append("HI")
+    if stream.external:
+        parts.append("ext")
+    if stream.language_source != "title":
+        title = informative_title(stream)
+        if title:
+            parts.append(f'"{title}"')
     return " · ".join(parts)
 
 
 @dataclass
 class Overview(Table):
     group_of_row: list[int] = field(default_factory=list)  # group number per row, for banding
+    levels: list[str | None] = field(default_factory=list)  # highest issue priority per row
     status_col: str = "status"
 
 
@@ -398,8 +514,10 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
     audio_slots = max(1, min(audio_slots, max((len(a.track_groups["audio"]) for a in result.groups), default=0)))
     sub_slots = max(1, min(sub_slots, max((len(a.track_groups["subtitle"]) for a in result.groups), default=0)))
     columns = [
-        Column("status", "Status", 7),
+        Column("status", "Status", 8),
         Column("episode", "Episode", 34),
+        Column("show", "Show", 22),
+        Column("season", "Season", 10),
         Column("video", "Video", 24),
     ]
     columns += [Column(f"a{n}", f"Audio {n}", 24) for n in range(1, audio_slots + 1)]
@@ -409,8 +527,6 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
     columns += [
         Column("duration", "Length", 8),
         Column("size_mb", "Size MB", 9, "number"),
-        Column("show", "Show", 30),
-        Column("season", "Season", 10),
         Column("file", "File name", 60),
         Column("path", "Relative path", 60),
     ]
@@ -421,12 +537,14 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
         names = short_names([m.name for m in audit.group.files])
         if audit.group.how == "season":
             names = [_ABSOLUTE.sub(r"\1 - ", n) for n in names]
+        levels = file_levels(audit)
         for media, short in zip(audit.group.files, names):
             diffs = audit.differences_for(media.relative_path)
-            subjects = {d.subject for d in diffs}
+            subjects = {d.subject for d in diffs if d.kind not in ("language_from_title",)}
             assigned = audit.assignments[media.relative_path]
+            level, count = levels.get(media.relative_path, (None, 0))
             row: dict[str, object] = {
-                "status": _status(audit, len(diffs)),
+                "status": status_text(audit, level, count),
                 "episode": short,
                 "video": video_text(media),
                 "duration": _duration(media.duration),
@@ -467,6 +585,7 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
             table.rows.append([row.get(k, "") for k in keys])
             table.marked.update((index, k) for k in marks)
             table.group_of_row.append(group_no)
-            if diffs:
+            table.levels.append(level)
+            if level and level != "low":
                 table.flagged_rows.add(index)
     return table

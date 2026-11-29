@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from statistics import median
 
 from continuity_ledger.application.group import group_files
 from continuity_ledger.application.match_tracks import TRACK_TYPES, match_group
 from continuity_ledger.application.scan import ScanResult
+from continuity_ledger.domain.languages import language_from_title
 from continuity_ledger.domain.models import (
     AuditResult, Difference, GroupAudit, MediaFile, MediaGroup, Stream, TrackGroup,
 )
@@ -107,6 +109,7 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
     audit = GroupAudit(group, track_groups, assignments, dict(layouts.most_common()),
                        source, baseline_layout)
     if source in ("single", "inventory"):
+        _file_facts(audit, labels)
         return audit
 
     def diff(media: MediaFile, kind: str, subject: str, baseline: str, actual: str) -> None:
@@ -178,7 +181,39 @@ def audit_group(group: MediaGroup, options: AuditOptions) -> GroupAudit:
                 if values[media.relative_path] != expected:
                     diff(media, "video_differs", f"video {name}", expected, values[media.relative_path])
 
+    # Much shorter than the rest of the group (possible truncated file).
+    durations = sorted(m.duration for m in files if m.duration)
+    if len(durations) >= 3:
+        typical = median(durations)
+        for media in files:
+            if media.duration and media.duration < typical * SHORT_DURATION_RATIO:
+                diff(media, "duration_short", "duration", _minutes(typical), _minutes(media.duration))
+
+    _file_facts(audit, labels)
     return audit
+
+
+SHORT_DURATION_RATIO = 0.6
+
+
+def _minutes(seconds: float) -> str:
+    return f"{seconds / 60:.0f} min"
+
+
+def _file_facts(audit: GroupAudit, labels: dict[str, str]) -> None:
+    """Facts about single files that do not depend on the baseline."""
+    for media in audit.group.files:
+        for key, stream in audit.assignments[media.relative_path].items():
+            subject = f"{key.split(':')[0]} {labels[key]}"
+            title_language = language_from_title(stream.title)
+            if stream.language_source == "title":
+                audit.differences.append(Difference(
+                    audit.group.key, media.relative_path, "language_from_title", subject,
+                    "language tag", f'untagged, title "{stream.title}"'))
+            elif title_language and stream.language not in ("und", title_language):
+                audit.differences.append(Difference(
+                    audit.group.key, media.relative_path, "language_title_conflict", subject,
+                    f"tag {stream.language}", f'title "{stream.title}"'))
 
 
 def audit_scan(scan: ScanResult, options: AuditOptions | None = None) -> AuditResult:

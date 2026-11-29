@@ -38,3 +38,39 @@ def normalize_language(value: object) -> str:
     # Tags such as "en-US" or "pt-BR": keep the primary subtag.
     primary = text.replace("_", "-").split("-", 1)[0]
     return _ALIASES.get(primary, primary)
+
+
+# English (and a few native) language names, for reading a language from a track title
+# when the language tag is missing. Only used for untagged (und) tracks.
+LANGUAGE_NAMES = {
+    "english": "eng", "japanese": "jpn", "spanish": "spa", "espanol": "spa", "español": "spa",
+    "castellano": "spa", "latino": "spa", "french": "fre", "français": "fre", "francais": "fre",
+    "german": "ger", "deutsch": "ger", "italian": "ita", "italiano": "ita", "portuguese": "por",
+    "português": "por", "portugues": "por", "russian": "rus", "chinese": "chi", "mandarin": "chi",
+    "cantonese": "chi", "korean": "kor", "arabic": "ara", "hindi": "hin", "dutch": "dut",
+    "polish": "pol", "turkish": "tur", "swedish": "swe", "norwegian": "nor", "danish": "dan",
+    "finnish": "fin", "thai": "tha", "vietnamese": "vie", "indonesian": "ind", "hebrew": "heb",
+    "greek": "gre", "czech": "cze", "hungarian": "hun", "romanian": "rum", "ukrainian": "ukr",
+    "malay": "may", "tagalog": "tgl", "filipino": "fil",
+}
+
+_NAME_BY_CODE = {}
+for _name, _code in LANGUAGE_NAMES.items():
+    _NAME_BY_CODE.setdefault(_code, _name)
+
+
+def language_from_title(title: str | None) -> str | None:
+    """Language code when a title starts with a language name, e.g. "English", "English 5.1",
+    "Japanese (Original)". Returns None when the title does not clearly name one."""
+    if not title:
+        return None
+    import re
+    match = re.match(r"\s*[\[(]?\s*([^\W\d_]+)", title)
+    if not match:
+        return None
+    return LANGUAGE_NAMES.get(match.group(1).casefold())
+
+
+def language_name(code: str) -> str | None:
+    name = _NAME_BY_CODE.get(code)
+    return name.capitalize() if name else None

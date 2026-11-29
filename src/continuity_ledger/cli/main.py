@@ -25,6 +25,8 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
                    help="comma-separated video extensions")
     p.add_argument("--include-extras", action="store_true",
                    help="also scan extras folders (Featurettes, Trailers, Extras, Other, ...), skipped by default")
+    p.add_argument("--no-external-subs", action="store_true",
+                   help="ignore subtitle files next to the videos (Episode.en.srt, ...)")
     p.add_argument("--min-size", type=float, default=0, metavar="MB", help="ignore smaller files")
     p.add_argument("--limit", type=int, default=None, metavar="N",
                    help="stop after N files (useful for quick tests)")
@@ -96,6 +98,7 @@ def _run_scan(args: argparse.Namespace):
         min_size_mb=args.min_size,
         workers=args.workers,
         limit=args.limit,
+        sidecars=not args.no_external_subs,
     )
     cache = NullCache() if args.no_cache else ProbeCache(args.cache)
     try:

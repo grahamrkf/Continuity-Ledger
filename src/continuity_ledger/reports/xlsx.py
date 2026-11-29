@@ -18,7 +18,18 @@ HEADER_FONT = Font(bold=True, color="FFFFFF")
 DIFF_FILL = PatternFill("solid", fgColor="F8D7A8")  # cell differs from the group baseline
 ROW_FILL = PatternFill("solid", fgColor="FDF1E0")  # file has at least one difference
 BAND_FILL = PatternFill("solid", fgColor="F2F5F8")  # every other group, to separate seasons
-STATUS_DIFF_FILL = PatternFill("solid", fgColor="E8A33D")
+LEVEL_FILLS = {
+    "critical": PatternFill("solid", fgColor="C0392B"),
+    "high": PatternFill("solid", fgColor="E67E22"),
+    "medium": PatternFill("solid", fgColor="F4D03F"),
+    "low": PatternFill("solid", fgColor="D6E4F0"),
+}
+LEVEL_FONTS = {
+    "critical": Font(bold=True, color="FFFFFF"),
+    "high": Font(bold=True, color="FFFFFF"),
+    "medium": Font(bold=True, color="1F1F1F"),
+    "low": Font(color="1F1F1F"),
+}
 NO_WRAP = Alignment(wrap_text=False, vertical="center", shrink_to_fit=False)
 RIGHT = Alignment(wrap_text=False, vertical="center", horizontal="right")
 CENTER = Alignment(wrap_text=False, vertical="center", horizontal="center")
@@ -87,9 +98,10 @@ def _write_overview(ws, table: tables.Overview) -> None:
                 cell.alignment = CENTER
         status = row_cells[keys.index("status")]
         status.alignment = CENTER
-        if r in table.flagged_rows:
-            status.fill = STATUS_DIFF_FILL
-            status.font = DIFF_FONT
+        level = table.levels[r]
+        if level:
+            status.fill = LEVEL_FILLS[level]
+            status.font = LEVEL_FONTS[level]
         elif status.value == "ok":
             status.font = OK_FONT
     for r, key in table.marked:
@@ -102,6 +114,18 @@ def _write_overview(ws, table: tables.Overview) -> None:
         ws.auto_filter.ref = f"A1:{get_column_letter(len(table.columns))}{len(table.rows) + 1}"
 
 
+def _write_issues(ws, table: tables.IssueSheet) -> None:
+    _write_sheet(ws, table, freeze="E2")
+    col = [c.key for c in table.columns].index("priority") + 1
+    for r in range(len(table.rows)):
+        cell = ws.cell(row=r + 2, column=col)
+        level = cell.value
+        if level in LEVEL_FILLS:
+            cell.fill = LEVEL_FILLS[level]
+            cell.font = LEVEL_FONTS[level]
+            cell.alignment = CENTER
+
+
 def _legend(ws, result: AuditResult) -> None:
     lines = [
         ("Continuity Ledger audit", ""),
@@ -110,9 +134,19 @@ def _legend(ws, result: AuditResult) -> None:
         ("Reference", str(result.meta.get("reference") or "")),
         ("Generated", str(result.meta.get("generated", ""))),
         ("", ""),
-        ("Status column", "ok = matches its group's baseline; ≠ n = n differences (see Issues);"
-                          " no baseline = no clear majority layout; single = only file in its group;"
-                          " inventory = single files, not compared"),
+        ("Status column", "ok = matches its group's baseline; crit / high / med / low n = n issues, the most"
+                          " important of which has that priority (see Issues); no baseline = no clear majority"
+                          " layout; single = only file in its group; inventory = single files, not compared"),
+        ("Priority", "critical: unreadable or much shorter than the season. high: missing an audio track, a"
+                     " main subtitle track or audio channels the season has. medium: codec, video, order, tag and"
+                     " title disagree. low: default flag, extra tracks, language read from title, or tracks missing"
+                     " only from the season's most recent episodes"),
+        ("Issues sheet", "sorted by priority; consecutive episodes with the same difference are one row."
+                         " The CSV issues file lists every file separately"),
+        ('"English"', "the language tag is missing; the language was read from the track title"),
+        ('"text" at the end', "the track title, shown only when it adds something (e.g. a different language"
+                              " or a group name)"),
+        ("ext", "an external subtitle file next to the video (e.g. Episode.en.srt)"),
         ("≠ and shaded cell", "this value differs from the group's baseline; the Issues sheet says exactly how"),
         ("Banding", "alternate seasons/groups are banded so each block of rows reads as one group"),
         ("—", "the track is missing from this file"),
@@ -143,7 +177,7 @@ def write_xlsx(result: AuditResult, path: str | Path, audio_slots: int = 4, sub_
     summary.title = "Summary"
     _write_sheet(summary, tables.summary_table(result))
     _write_overview(wb.create_sheet("Files"), tables.overview_table(result, audio_slots, sub_slots))
-    _write_sheet(wb.create_sheet("Issues"), tables.issues_table(result), freeze="C2")
+    _write_issues(wb.create_sheet("Issues"), tables.issue_summary_table(result))
     _write_sheet(wb.create_sheet("Tracks"), tables.tracks_table(result), freeze="C2")
     if result.unreadable:
         _write_sheet(wb.create_sheet("Unreadable"), tables.unreadable_table(result))

@@ -11,6 +11,7 @@ from typing import Callable
 from continuity_ledger.domain.models import MediaFile
 from continuity_ledger.infrastructure import ffprobe
 from continuity_ledger.infrastructure.cache import NullCache, ProbeCache
+from continuity_ledger.infrastructure.sidecars import find_sidecars
 
 DEFAULT_EXTENSIONS = frozenset({
     ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".m2ts",
@@ -32,6 +33,7 @@ class ScanOptions:
     min_size_mb: float = 0
     workers: int = 4
     limit: int | None = None  # stop after this many files (for quick tests)
+    sidecars: bool = True  # include external subtitle files next to each video
 
 
 @dataclass
@@ -92,6 +94,13 @@ def scan(
     paths = discover(root_path, options)
     result = ScanResult(root=str(root_path))
     version = ffprobe.ffprobe_version()
+    listings: dict[Path, list[str]] = {}
+    if options.sidecars:
+        for folder in {p.parent for p in paths}:
+            try:
+                listings[folder] = os.listdir(folder)
+            except OSError:
+                listings[folder] = []
 
     def probe_one(path: Path) -> tuple[MediaFile, bool]:
         try:
@@ -109,7 +118,11 @@ def scan(
                 media.probe_error = str(exc)
                 return media, False
             cache.put(str(path), stat.st_size, stat.st_mtime, version, data)
-        return ffprobe.parse_probe(data, media), from_cache
+        media = ffprobe.parse_probe(data, media)
+        if options.sidecars:
+            media.streams.extend(find_sidecars(path, listings.get(path.parent, [])))
+            ffprobe.infer_signs(media.streams)
+        return media, from_cache
 
     with ThreadPoolExecutor(max_workers=max(1, options.workers)) as pool:
         for done, (media, from_cache) in enumerate(pool.map(probe_one, paths), 1):

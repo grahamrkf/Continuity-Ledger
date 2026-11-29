@@ -159,6 +159,16 @@ For each group:
 4. Compare every file's layout with the baseline and emit **Difference** records: missing track group, extra track group, language differs, default/forced differs, order differs, channel layout differs, codec differs, video property differs, ambiguous match.
 5. Summarize per group: file count, distinct layouts and their counts, files with differences.
 
+Additional per-file facts: a file much shorter than the group's median duration (under 60%), a track whose language was read from its title because the tag is missing, and a track whose tag and title name different languages.
+
+**Priorities.** Each difference gets a priority describing how likely it is to matter, not which value is correct: *critical* (unreadable, much shorter than the group), *high* (missing an audio track, a main subtitle track, or audio channels the group has), *medium* (codec, video, order, tag/title disagreement, missing secondary subtitles), *low* (default flags, extra tracks, language read from title). Consecutive files with the same difference are merged into one issue. A missing track affecting a run of files that reaches the end of the group is lowered to *low* with a note, since it usually means the newest episodes have not been released in that form yet (for example a dub that lags the original).
+
+**Language from title.** When a track has no language tag (`und`) and its title starts with a language name ("English", "Japanese (Original)"), that language is used for matching and shown in quotes (`"English"`). Nothing is changed in the file.
+
+**Signs/songs vs full subtitles.** Roles come from dispositions and titles; when several same-language subtitle tracks have no distinguishing title, the one with under 35% of the largest track's event count (from MKVToolNix `NUMBER_OF_FRAMES` statistics tags) is treated as signs/songs.
+
+**External subtitles.** Subtitle files next to a video with the same base name (`Episode.en.srt`, `Episode.eng.forced.srt`, `Episode.English.sdh.ass`) are added as external subtitle tracks (`--no-external-subs` turns this off). Text formats are counted by reading them.
+
 The audit is descriptive. It contains no language preferences and never marks a value as wrong in isolation, only as different from the baseline. Results are deterministic for identical inputs.
 
 ## 6c. Reports

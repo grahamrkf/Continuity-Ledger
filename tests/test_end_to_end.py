@@ -17,12 +17,13 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
 
     wb = openpyxl.load_workbook(out / "audit.xlsx")
     assert wb.sheetnames == ["Summary", "Files", "Issues", "Tracks", "Legend"]
+    assert [c.value for c in wb["Files"][1]][:4] == ["Status", "Episode", "Show", "Season"]
     files = wb["Files"]
     header = [c.value for c in files[1]]
     rows = {r[header.index("Episode")]: dict(zip(header, r)) for r in files.iter_rows(min_row=2, values_only=True)}
     assert set(rows) == {"S01E01", "S01E02", "S01E03", "S01E04", "S01E05"}
     assert rows["S01E03"]["Audio 2"] == "—"
-    assert rows["S01E03"]["Status"] == "≠ 1"
+    assert rows["S01E03"]["Status"] == "high 1"
     assert rows["S01E01"]["Status"] == "ok"
     assert rows["S01E01"]["Audio 1"] == "jpn · mp2 · 2.0 · default"
     assert rows["S01E04"]["Audio 2"] == "≠ eng · mp2 · 2.0 · default"
@@ -33,10 +34,11 @@ def test_audit_cli_writes_readable_reports(example_season: Path, tmp_path: Path,
         assert all(not c.alignment.wrap_text for c in row)
     assert {files.row_dimensions[i].height for i in range(2, files.max_row + 1)} == {15}
 
+    assert rows["S01E04"]["Status"] == "low 1"
     issues = list(wb["Issues"].iter_rows(min_row=2, values_only=True))
-    assert sorted((r[1], r[2]) for r in issues) == [
-        ("Example Show - S01E03.mkv", "missing_track"),
-        ("Example Show - S01E04.mkv", "default_differs"),
+    assert [(r[0], r[3], r[5]) for r in issues] == [
+        ("high", "S01E03", "missing track"),
+        ("low", "S01E04", "different default"),
     ]
     assert (out / "csv" / "issues.csv").exists()
 

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from continuity_ledger.domain.languages import normalize_language
+from continuity_ledger.domain.languages import language_from_title, normalize_language
 from continuity_ledger.domain.models import MediaFile, Stream
 
 FFPROBE_ARGS = ["-v", "error", "-show_format", "-show_streams", "-of", "json"]
@@ -156,8 +156,46 @@ def parse_stream(raw: dict[str, Any]) -> Stream:
     if stream.type == "video":
         stream.bit_depth = _bit_depth(raw)
         stream.hdr = _hdr(raw)
+    if stream.language == "und":
+        guessed = language_from_title(stream.title)
+        if guessed:
+            stream.language = guessed
+            stream.language_source = "title"
+    stream.frames = _frames(tags) or _int(raw.get("nb_frames"))
     stream.role = _role(stream)
+    if stream.role != "main" and stream.title and not (stream.commentary or stream.forced or stream.hearing_impaired
+                                                       or stream.visual_impaired):
+        stream.role_source = "title"
     return stream
+
+
+def _frames(tags: dict[str, Any]) -> int | None:
+    """Event count from MKVToolNix statistics tags (NUMBER_OF_FRAMES, NUMBER_OF_FRAMES-eng, ...)."""
+    for key, value in tags.items():
+        if str(key).upper().startswith("NUMBER_OF_FRAMES"):
+            return _int(value)
+    return None
+
+
+SIGNS_RATIO = 0.35  # a same-language subtitle with under 35% of the events of the largest is signs/songs
+
+
+def infer_signs(streams: list[Stream]) -> None:
+    """Among untitled same-language subtitle tracks, mark a much smaller one as signs/songs."""
+    by_language: dict[str, list[Stream]] = {}
+    for s in streams:
+        if s.type == "subtitle" and s.role == "main":
+            by_language.setdefault(s.language, []).append(s)
+    for tracks in by_language.values():
+        if len(tracks) < 2 or any(t.frames is None for t in tracks):
+            continue
+        largest = max(t.frames or 0 for t in tracks)
+        if largest < 50:
+            continue
+        for t in tracks:
+            if (t.frames or 0) < largest * SIGNS_RATIO:
+                t.role = "signs"
+                t.role_source = "size"
 
 
 def parse_probe(data: dict[str, Any], media: MediaFile) -> MediaFile:
@@ -167,4 +205,5 @@ def parse_probe(data: dict[str, Any], media: MediaFile) -> MediaFile:
     media.duration = _float(fmt.get("duration"))
     media.bitrate = _int(fmt.get("bit_rate"))
     media.streams = [parse_stream(s) for s in data.get("streams") or [] if isinstance(s, dict)]
+    infer_signs(media.streams)
     return media
