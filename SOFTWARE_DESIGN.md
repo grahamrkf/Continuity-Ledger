@@ -150,9 +150,10 @@ Added in v0.4. The GUI is a viewer over the library catalog first; editing comes
 │ Catalog: library.sqlite · offline · scanned 2 days ago     [Filter…] [Profile]│
 ├───────────────────┬──────────────────────────────────────────────────────────┤
 │ Libraries         │ ▼ Example Show (2020) — 3 seasons · 2 high · 5 medium    │
-│ ▼ anime     ▲12   │   ▼ Season 01 — 12 files · baseline: jpn+eng · 1 outlier │
-│   ▼ Example Show  │     E01  1080p hevc │ jpn ★ aac 2.0 │ eng aac 2.0 │ eng ss│
-│       Season 01 ▲1│   ≠ E07  1080p hevc │ jpn ★ aac 2.0 │      —      │ eng ss│
+│ ▼ anime     ▲12   │     1080p hevc 10-bit · audio jpn ★ aac 2.0, eng aac 2.0 │
+│   ▼ Example Show  │   ▼ Season 01 — 12 files · 1 high                        │
+│       Season 01 ▲1│     E01                 │            │ 23:40 │ 1.1 GB    │
+│                   │   ≠ E07  ▲ high         │ eng: — ≠   │ 23:40 │ 0.9 GB    │
 │       Season 02   │     …                                                    │
 │ ▶ cartoons  ▲4    │   ▶ Season 02 — 12 files · no differences                │
 │ ▶ shows           ├──────────────────────────────────────────────────────────┤
@@ -164,7 +165,11 @@ Added in v0.4. The GUI is a viewer over the library catalog first; editing comes
 ```
 
 - **Navigation tree** (left): library → show → season (or folder), each with its highest priority and issue count, so problem areas stand out without opening them. Selecting a node shows everything below it.
-- **File table** (centre): the Files sheet layout from section 10, with show and season **sub-headers** instead of repeated show/season columns. A sub-header names the group, its file count, its baseline (or "no common layout") and its issue counts, and collapses. Track columns are aligned per group, so columns can differ between seasons; each group's sub-header carries its own column titles when they change. Cells keep the compact track text, plus icons for default (★), forced, commentary and SDH, each with accessible text. Outlier cells use shading and the `≠` marker, as in the spreadsheet. Fixed row height, no wrapping, full values in tooltips and the details pane.
+- **File table** (centre): files under a **header at each level** (library, show, season). A header holds everything its files have in common, and the rows below it show only what is unique to each file, so nothing is repeated down the list:
+  - *Show header:* the show name, season count, issue counts by priority, and the values every episode shares (for example `1080p · hevc 10-bit`, `audio: jpn ★ aac 2.0 · eng aac 2.0`, `subs: eng full · eng signs`).
+  - *Season header:* the season, file count, baseline (or "no common layout"), issue counts, and what the season's files share that the show header does not already say.
+  - *File rows:* the short episode name, status, then only the columns where files in that season differ, plus length and size. A cell that matches the header is left blank; a cell that differs shows its value with shading and `≠`. A column that is the same for every file in the season moves into the season header instead of taking up width.
+  - A "Show all values" toggle fills every cell, like the spreadsheet. Headers collapse. Track columns are aligned per season, so a header carries its own column titles. Cells use compact track text plus icons for default (★), forced, commentary and SDH, each with accessible text. Fixed row height, no wrapping, full values in tooltips and the details pane.
 - **Issues panel**: the selected scope's issues **grouped by priority** (critical, high, medium, low), each group collapsible, merged runs shown as "E04–E09". Selecting an issue selects its files in the table. Filters: priority, difference kind, library, language status, and text search over show and file names.
 - **Details pane**: every stream of the selected file with all its properties, its matched track group and why it matched, external subtitle files, catalog status (present, missing, unreadable; first seen, last changed) and the file's path.
 - **Overview** (start page for a catalog): issue counts by library and priority, the shows with the most high-priority issues, files changed or gone missing since the last scan, and unreadable files.
@@ -176,6 +181,20 @@ Added in v0.4. The GUI is a viewer over the library catalog first; editing comes
 **Export.** The current scope (a season, a show, a library or a comparison set), with the current reference files and profile, can be exported to XLSX, CSV or JSON through the existing report writers, so the spreadsheet and the GUI always agree.
 
 **Not in the first GUI release.** Editing and the edit queue (until the editing core exists), playing media, and any network access. The GUI does not replace the CLI; every analysis it shows is also available from the CLI.
+
+### 5.7 Audit rules: what is noted, and how important it is
+
+Added in v0.4 at the user's request. The user decides which differences are reported and at what priority. Rules are a separate, optional layer like language profiles (section 4): with no rules file the built-in defaults apply, and every default is visible and can be changed.
+
+- **Every check is a rule** with a priority: critical, high, medium, low, or off (not reported). Today's fixed priorities (technical design, section 6b) become the default rule table.
+- **Tolerances** where an exact comparison is too strict: resolution within a percentage (for example 10%, so a 704-pixel-wide crop matches 720), duration, and **file size**: report a file unusually small or large for its group (for example under 50% or over 200% of the group's median size per minute).
+- **Equivalences**, so differences the user does not care about are not reported: stereo vs 5.1 when the language matches, `5.1` vs `5.1(side)`, any audio codec when channels match, subtitle codecs except text vs image, SDH/forced/signs variants counting as that language, external subtitle files counting the same as embedded ones, commentary tracks ignored.
+- **Conditional language rules**, building on profiles: "an English audio track is required", "an English subtitle is always required", or "an English subtitle is required only when there is no English audio".
+- **Scope**: rules apply everywhere, per library, or per show, like profiles (a show override wins over a library rule).
+- **Presets**: *strict* (report every difference, today's behaviour) and *standard* (the equivalences and tolerances above, from the analysis of a real library audit, where they removed most findings that nobody would act on). The user starts from a preset and changes single rules.
+- **Explained**: every issue names the rule that produced it, so the user can see why it was reported and change that rule directly (in the GUI: right-click an issue, "Lower to low" or "Don't report this", for this show, this library or everywhere).
+
+The engine stays descriptive: rules decide what is shown and how prominently, never which file is correct, and nothing is changed in the media. The CLI and the GUI read the same rules file, so a report and the GUI agree.
 
 ## 6. Track matching principles
 
@@ -244,14 +263,17 @@ Editing commands require explicit arguments (target files, tracks and an output 
 
 ## 12. Non-functional requirements
 
-- Linux first. Other desktop platforms can follow; avoid Linux-only assumptions in the core.
+- Linux first. Other desktop platforms can follow; avoid Linux-only assumptions in the core and the GUI.
+
+**Downloads.** The CLI is always available as its own download: a single `.pyz` that needs only Python 3.11+ and ffprobe, and never needs the GUI. The GUI is a separate download, `continuity-ledger-gui.pyz`, the same file for Linux, Windows and macOS. Qt cannot be packed inside a `.pyz` (it is native code, different per system and about 100 MB), so on first start the GUI offers to download it once into a private folder; it can also use a Qt that is already installed. After that the GUI needs no network. Linux is the first supported platform; Windows and macOS are expected to work and get tested later.
+
 - Works headless (CLI and reports) as well as on a desktop (GUI).
 - Scans of large libraries (thousands of files) are practical: probe results are cached and unchanged files are not re-probed.
 - Path mapping: the same library may be mounted at different paths in different environments; reports can show paths relative to the scan root.
 - Responsive UI while scans and operations run in background workers; cancellation where safe.
 - Clear progress and error reporting; one unreadable file never stops a scan.
 - Deterministic, testable comparison logic.
-- No network connection required.
+- No network connection required, except the optional one-time Qt download for the GUI `.pyz`, which asks first.
 - Accessible labels for icons and status indicators.
 
 ## 13. Success criteria
@@ -263,6 +285,7 @@ The read-only GUI is successful when a user can open a copied catalog on another
 ## 14. Release plan
 
 1. **Audit CLI (0.1.0, released):** scanning, probe cache, catalog, grouping, track matching, baselines and differences, XLSX/CSV/JSON reports.
-2. **Desktop GUI, read-only (proposed 0.2):** open a catalog, navigation tree, file table with sub-headers, issues by priority, details, live audits with reference files and profiles, comparison sets, export (section 5.6). Moved ahead of editing in v0.4, pending confirmation, because it is useful on its own and needs no media access.
-3. **Editing core:** operation plans, review output, metadata-only edits through MKVToolNix, then remux-based edits, from the CLI.
-4. **GUI editing:** edit queue, review screen and match correction in the GUI, over the editing core.
+2. **Audit rules (proposed 0.2):** rule table, tolerances, equivalences, conditional language rules, presets, in the CLI first (section 5.7).
+3. **Desktop GUI, read-only (proposed 0.3):** open a catalog, navigation tree, file table with headers at each level, rules editor, issues by priority, details, live audits with reference files and profiles, comparison sets, export (section 5.6). Moved ahead of editing in v0.4 (confirmed), because it is useful on its own and needs no media access. The rules come first because the GUI's rules editor and issue list are built on them.
+4. **Editing core:** operation plans, review output, metadata-only edits through MKVToolNix, then remux-based edits, from the CLI.
+5. **GUI editing:** edit queue, review screen and match correction in the GUI, over the editing core.

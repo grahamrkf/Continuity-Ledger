@@ -35,7 +35,7 @@ Do not make the core import GUI modules or depend on command-line output intende
 ## 2. Proposed technology
 
 - **Language:** Python 3, with type hints.
-- **Desktop GUI:** PySide6 (Qt 6), an optional dependency (`pip install continuity-ledger[gui]`). The CLI and the `.pyz` never import it.
+- **Desktop GUI:** PySide6 (Qt 6), an optional dependency. The CLI and its `.pyz` never import it.
 - **CLI:** argparse from the standard library, so the only Python dependency is openpyxl (installable from distribution packages without a virtual environment).
 - **Validation/models:** Pydantic or dataclasses, selected consistently.
 - **Local persistence:** SQLite, with a small migration mechanism.
@@ -218,6 +218,55 @@ For each file the profile gives a **language status** from its main audio tracks
 
 A file that has the primary language only is not an issue; its status is shown. Profile checks do not change baselines, grouping or the neutral differences. Ledgarr may reuse the profiles and statuses and adds the actions: searching for and grabbing replacements.
 
+## 6e. Audit rules
+
+Rules (software design, section 5.7) are applied after the audit produces its **Difference** records and before issues are built. Matching and baselines are not affected, except by equivalence rules, which are applied when comparing values so that equivalent values do not produce a difference at all.
+
+**File.** `rules.toml`, next to the profiles (default `~/.config/continuity-ledger/rules.toml`, or `--rules PATH`; `--preset strict|standard`). The profiles file may also hold the rules, so one file can describe a library. `rules.example.toml` in the repository uses invented names only.
+
+```toml
+preset = "standard"            # strict = every difference, as in 0.1
+
+[checks]                       # priority per check: critical, high, medium, low, off
+default_differs = "low"
+order_differs = "off"
+video_bit_depth = "off"
+file_size = "medium"           # new check, see tolerances
+
+[tolerances]
+resolution_pct = 10            # 704x480 matches 720x480
+duration_short_pct = 60
+size_low_pct = 50              # per minute, against the group median
+size_high_pct = 200
+
+[equivalent]
+channels_when_same_language = true   # stereo vs 5.1
+channel_layout_variants = true       # 5.1 == 5.1(side)
+audio_codec_when_channels_match = true
+subtitle_codec = "text-vs-image"
+subtitle_roles_count_as_language = true   # SDH, forced, signs
+external_subs_count_as_embedded = true
+ignore_commentary = true
+
+[[require]]                    # conditional language rules
+subtitle = "eng"
+when = "no-audio:eng"          # always | no-audio:LANG
+priority = "high"
+
+[libraries."/media/anime".checks]
+channels_differs = "low"
+
+[shows."Example Show".require]   # per-show override, same shape
+```
+
+**Model.** A `RuleSet` resolves, for a file, the effective checks, tolerances, equivalences and requirements: built-in defaults, then preset, then global file values, then library (longest prefix), then show. Each Difference carries the id of the rule that set its priority (`rule` field, also in JSON), and an issue whose rule says `off` is dropped before reporting. `priority_of` becomes the strict preset's table. `[[require]]` rules generalize the profile checks (`pref_missing_audio`, `pref_missing_subtitle`); existing profiles keep working and are translated into requirements.
+
+**Groups where every file differs** and long mixed runs are summarized into one issue per group (a presentation rule, on in *standard*). Specials stay excluded from show-wide checks.
+
+**Validation.** Unknown keys, check names or languages are errors with the line number, so a typo cannot silently turn a check off. `continuity-ledger rules --show [FOLDER]` prints the effective rules for a folder.
+
+**Measurement.** The *standard* preset is tuned against a real full-library audit run privately on the user's machine; only the rules and invented-title tests go into the repository, never the counts or titles.
+
 ## 7. External tool adapters
 
 ### FFprobe
@@ -318,6 +367,10 @@ Section 5.6 of the software design describes what the GUI shows. Technically:
 
 **Export.** Exports call the existing report writers (`reports/xlsx.py`, `reports/text.py`) with the audit result of the current scope, in a worker with progress.
 
+**Rules editor.** A dialog lists every check with its priority, tolerances and equivalences, and the requirements, for global, library and show scope, and writes `rules.toml` (keeping comments where possible). Changes re-audit the visible groups live. Each issue's context menu offers "Lower to low" or "Don't report this" for the show, library or everywhere, which adds the matching override.
+
+**Headers at each level.** For every show and season the file model computes the values shared by all its files (per column) and puts them in the header row; file rows return an empty display value for cells equal to the header, unless "Show all values" is on. Columns that are constant within a season are hidden for that season's rows. The computation is per group and cached with the audit result.
+
 **Settings.** Recent catalogs, profiles path and path mappings are stored in `~/.config/continuity-ledger/gui.toml`, not in Qt-specific registries, so they are readable and portable.
 
 ### Future Ledgarr integration
@@ -340,6 +393,15 @@ Division of responsibility: Continuity Ledger finds and describes inconsistencie
 
 ## 12. Dependency and packaging strategy
 
+**Downloads.** Two release files, built by the release workflow from the same source:
+
+- `continuity-ledger.pyz`: the CLI, as today (pure Python plus openpyxl).
+- `continuity-ledger-gui.pyz`: the GUI plus the CLI code, pure Python, one file for Linux, Windows and macOS.
+
+Python's zip importer cannot load native extension modules, so PySide6 cannot be inside a `.pyz`. On start the GUI looks for PySide6 in this order: already importable (installed with pip or a distribution package); a private folder `<user data>/continuity-ledger/qt/<PySide6 version>-<platform tag>/`. If neither has it, a small dialog (Tk, which ships with Python on Windows and macOS; plain terminal text if Tk is missing, as on a minimal Debian) offers to download it. The download fetches the `PySide6_Essentials` and `shiboken6` wheels for the running platform and Python from PyPI, checks their SHA-256 against the PyPI metadata, and unpacks them into the private folder (wheels are zip files, so no pip is needed). This is the only network access, it happens only after the user agrees, and `--qt-path DIR` or an installed PySide6 avoids it entirely. The pinned PySide6 version is part of the release.
+
+`pip install continuity-ledger[gui]` also works for users who prefer it. Native bundles (AppImage, Windows installer, macOS app) are possible later, but are not needed for the single-file goal.
+
 The application should detect required external binaries and their versions at startup.
 
 - FFprobe: required for baseline scanning.
@@ -361,6 +423,7 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 
 ## 14. Testing
 
+- Unit tests for rule resolution (preset, global, library, show), tolerances, equivalences, conditional requirements and rules-file validation.
 - Unit tests for language normalization, matching scores, grouping rules, baseline selection (majority, reference file, ties), difference detection, and operation planning.
 - Report tests: XLSX column widths, row heights, no wrapping, sheet names, and outlier markers.
 - Integration tests against multiple FFprobe/MKVToolNix/FFmpeg versions.
@@ -374,7 +437,8 @@ The GUI should remain useful for scanning/comparison when optional editing tools
 ## 15. Open technical decisions
 
 - Minimum supported Qt version (proposed: PySide6 6.5 LTS or newer, on Python 3.11+).
-- How the GUI is distributed on Linux: `pip install continuity-ledger[gui]` first; an AppImage or Flatpak later if wanted. PySide6 is too large to bundle in the `.pyz`.
+- Whether the *standard* rules preset becomes the default instead of *strict*.
+- Which PySide6 version to pin, and whether Windows and macOS are tested in CI for the GUI `.pyz`.
 - Whether MediaInfo is installed separately or included in selected packages.
 - Exact track matching algorithm and confidence thresholds.
 - Majority threshold for choosing a baseline, and how many track groups per type the Files sheet shows before folding the rest into the Tracks sheet.
