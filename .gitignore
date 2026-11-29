@@ -44,3 +44,5 @@ Thumbs.db
 /scans/
 !tests/fixtures/**
 /.cache/
+/build/
+*.egg-info/

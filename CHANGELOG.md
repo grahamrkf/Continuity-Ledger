@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 (first release)
+
+Read-only audit of video libraries. Nothing in this release changes media files.
+
+- **Scan** a library, show, season or single file with ffprobe. Probe results are cached, so unchanged files are not probed again. Extras folders next to main content are skipped; subtitle files next to a video are included as external tracks. A file that fails is tried once more before it is reported as unreadable.
+- **Group** files by show and season from the folder layout, in natural episode order.
+- **Audit** each season against its most common track layout (or a `--reference` file), or track by track when there is no common layout. Reports missing and extra tracks, track order, default tracks, codecs, audio channels, video properties, much shorter files and language tag/title disagreements. Audio languages are also checked across the whole show, so a dub that stops partway through is found; the show's latest undubbed episodes are ranked low.
+- **Priorities** (critical, high, medium, low), with consecutive episodes merged into one issue.
+- **Signs/songs vs full subtitles**, from track titles and event counts.
+- **Language profiles** (optional): `--prefer jpn,eng`, `--expect-default`, or a `profiles.toml` with per-library profiles and per-show exceptions. Labels each file dual, Japanese only, English only, and flags files lacking the preferred language.
+- **Reports**: a readable XLSX (fixed widths, one cell per track, colour and `≠` markers, Issues sorted by priority), CSV, and a full JSON report. Large reports are written row by row; the Tracks sheet is left out above 5,000 files unless `--tracks` is given.
+- **Catalog**: `--catalog PATH` keeps a portable SQLite snapshot of scanned files. Re-scans update only what changed or the folder you scan; missing files are marked, not deleted. `audit --offline` works from the catalog without the media, and `export` writes the raw data as JSON or JSON Lines.
+- **Progress** output with rate and time left in a terminal, and a periodic line in logs.
+- Portable single-file release (`.pyz`) for Python 3.11+, with openpyxl included.

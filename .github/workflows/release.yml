@@ -1,0 +1,65 @@
+name: Tests and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install FFmpeg and Python packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install openpyxl pytest
+      - name: Run tests
+        run: python -m pytest -q
+
+  release:
+    # Only for version tags; creates a draft release that is published by hand.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check the tag matches the version
+        run: |
+          version=$(python -c "import sys; sys.path.insert(0, 'src'); import continuity_ledger as c; print(c.__version__)")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - name: Build the .pyz, wheel and source archive
+        run: |
+          python -m pip install build
+          python -m build --outdir dist
+          python tools/build_pyz.py --out dist --checksums
+      - name: Smoke test the .pyz without site packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          python -S -I dist/continuity-ledger-*.pyz --version
+          python -S -I dist/continuity-ledger-*.pyz tools
+      - name: Release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## "v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "No changelog section for $version"; exit 1; }
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --title "Continuity Ledger $GITHUB_REF_NAME" --notes-file notes.md
