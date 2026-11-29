@@ -14,7 +14,9 @@
 preset = "standard"
 
 [checks]                      # priority per check: critical, high, medium, low, off
-channels_fewer = "medium"     # 5.1 dropping to stereo: lower than the default (high)
+channels_fewer = "medium"     # 5.1 dropping to stereo on the main audio: lower than the default (high)
+# channels_fewer_dub = "low"  # the same on another language's track (low in standard)
+# channels_mono = "medium"    # stereo dropping to mono (medium in standard)
 file_size = "medium"          # unusually small or large files
 # channels_differs = "low"    # a whole family at once: channels_fewer and channels_more
 
@@ -27,6 +29,7 @@ size_high_pct = 200           # over twice the median
 [equivalent]
 channels_when_same_language = false   # true: stereo vs 5.1 is never reported
 channel_layout_variants = true        # 5.1 == 5.1(side)
+resolution_class = true               # compare SD/720p/1080p/2160p; a size change within a class is low
 audio_codec_when_channels_match = true
 subtitle_codec = "text-vs-image"      # or "exact"
 subtitle_roles_count_as_language = true   # SDH, forced and signs count as the language
@@ -45,6 +48,8 @@ extras = "ignore"
 
 # Conditional language rules. `when` is always, no-audio:LANG or audio:LANG.
 # Forced and signs subtitles do not satisfy a subtitle requirement; SDH and external files do.
+# With when = "no-audio:LANG" or "audio:LANG", untagged audio counts as LANG unless you set
+# untagged = "..." (for example untagged = "und" to treat untagged audio as unknown).
 [[require]]
 subtitle = "eng"
 when = "no-audio:eng"                 # English subtitles when there is no English audio

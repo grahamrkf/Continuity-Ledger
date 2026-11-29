@@ -204,7 +204,7 @@ def test_resolution_within_tolerance_and_subtitle_format_family():
     # Two release differences in one file: folded into one line.
     [d] = audit_group(group_of(*files), STANDARD).differences
     assert d.kind == "release_differs"
-    assert d.actual == "subtitle eng codec: hdmv_pgs_subtitle; video resolution: 1280x720"
+    assert d.actual == "subtitle eng codec: hdmv_pgs_subtitle; video resolution: 1280x720 (720p)"
     assert d.priority == "medium"
 
 
@@ -312,7 +312,7 @@ def test_cli_rules_check_show_and_list(tmp_path, capsys):
     assert "OK (preset standard)" in capsys.readouterr().out
     assert main(["rules", "--rules", str(path), "--show", "/media/anime/Example Show (2020)/Season 01"]) == 0
     out = capsys.readouterr().out
-    assert "show 'Example Show (2020)'" in out
+    assert "folder name 'Example Show (2020)'" in out
     assert "channels_fewer               low      [library:/media/anime]" in out
     assert main(["rules", "--preset", "strict", "--rules", str(tmp_path / "none.toml")]) == 2
     assert main(["rules", "--preset", "strict"]) == 0
@@ -336,3 +336,93 @@ def test_rule_fields_are_in_the_json_report(tmp_path):
 
 def test_ruleset_default_is_strict():
     assert RuleSet().preset == "strict"
+
+
+# ------------------------------------------------------------------ tuning from a real-library trial
+
+
+def test_resolution_class_change_within_a_class_is_minor():
+    files = [ep(n, [audio("eng")]) for n in (1, 2, 3)]
+    files[2].streams[0].width, files[2].streams[0].height = 1440, 1080
+    [d] = audit_group(group_of(*files), STANDARD).differences
+    assert (d.rule, d.priority) == ("video_resolution_minor", "low")
+    [d] = audit_group(group_of(*files), AuditOptions()).differences
+    assert (d.rule, d.priority) == ("video_resolution", "medium")
+
+
+def test_channel_drops_on_a_dub_and_to_mono_rank_lower():
+    files = [ep(n, [audio("jpn", default=True, channels=6), audio("eng", channels=6)]) for n in (1, 2, 3)]
+    files[2].streams[2].channels = 2
+    [d] = audit_group(group_of(*files), STANDARD).differences
+    assert (d.rule, d.priority) == ("channels_fewer_dub", "low")
+    files[2].streams[1].channels = 2
+    assert sorted((d.rule, d.priority) for d in audit_group(group_of(*files), STANDARD).differences) == [
+        ("channels_fewer", "high"), ("channels_fewer_dub", "low")]
+    mono = [ep(n, [audio("eng", channels=2)]) for n in (1, 2, 3)]
+    mono[2].streams[1].channels = 1
+    [d] = audit_group(group_of(*mono), STANDARD).differences
+    assert (d.rule, d.priority) == ("channels_mono", "medium")
+    assert audit_group(group_of(*mono), AuditOptions()).differences[0].priority == "high"
+
+
+def test_forced_or_signs_subtitle_does_not_replace_a_full_one():
+    files = [ep(n, [audio("jpn"), sub("eng")]) for n in (1, 2, 3)] + [ep(4, [audio("jpn"), sub("eng", forced=True)])]
+    rules = {d.rule for d in audit_group(group_of(*files), STANDARD).differences}
+    assert "missing_subtitle" in rules
+
+
+def test_signs_title_conflict_is_low():
+    files = [ep(n, [audio("jpn"), sub("jpn", title="English Signs & Songs")]) for n in (1, 2, 3)]
+    assert {(d.rule, d.priority) for d in audit_group(group_of(*files), STANDARD).differences} == {
+        ("language_title_conflict_signs", "low")}
+
+
+def _show(seasons):
+    files = []
+    for season, (count, langs) in enumerate(seasons, 1):
+        folder = f"{SHOW}/Season {season:02d}"
+        for n in range(1, count + 1):
+            tracks = [audio(lang) for lang in langs(n)]
+            files.append(media(f"Example Show - S{season:02d}E{n:02d}.mkv", tracks, folder=folder))
+    return audit_scan(ScanResult(root=f"/x/{SHOW}", files=files), STANDARD)
+
+
+def test_a_one_episode_season_keeps_its_show_wide_finding():
+    result = _show([(4, lambda n: ["jpn", "eng"]), (1, lambda n: ["jpn"]), (4, lambda n: ["jpn", "eng"])])
+    rules = [(d.rule, d.priority) for a in result.groups for d in a.differences]
+    assert rules == [("missing_audio_show", "high")]
+
+
+def test_a_language_only_part_of_the_show_has_is_medium():
+    # eng in 9 of 13 episodes (69%), missing in the middle season: medium; jpn everywhere.
+    result = _show([(5, lambda n: ["jpn", "eng"]), (4, lambda n: ["jpn"]), (4, lambda n: ["jpn", "eng"])])
+    found_rules = {(d.rule, d.priority) for a in result.groups for d in a.differences}
+    assert ("missing_audio_show_partial", "medium") in found_rules
+
+
+def test_latest_episodes_follow_episode_numbers_not_name_order():
+    folder = f"{SHOW}/Season 01"
+    names = ["Example Show (2020) - S01E01.mkv", "Example Show (2020) - S01E02.mkv",
+             "Example Show - S01E03.mkv", "Example Show - S01E04.mkv", "Example Show - S01E05.mkv"]
+    # The first two episodes lack the dub; by name they sort last, but they are not the latest.
+    files = [media(n, [audio("jpn")] if i < 2 else [audio("jpn"), audio("eng")], folder=folder)
+             for i, n in enumerate(names)]
+    group = MediaGroup(key=folder, show=SHOW, season="Season 01", how="season",
+                       files=sorted(files, key=lambda m: m.name, reverse=True))
+    audit = audit_group(group, STANDARD)
+    from continuity_ledger.application.issues import _issues_for_group
+    issues = _issues_for_group(audit)
+    assert [(i.rule, i.priority) for i in issues] == [("missing_audio", "high")]
+
+
+def test_require_counts_untagged_audio_as_the_condition_language():
+    rules = parse_rules('[[require]]\nsubtitle = "eng"\nwhen = "no-audio:eng"\n')
+    assert rules.global_.require[0].untagged == "eng"
+    files = [media("A (2001).mkv", [audio("und")], folder="A (2001)")]
+    result = audit_scan(ScanResult(root="/x/movies", files=files), AuditOptions(rules=rules))
+    assert [d for a in result.groups for d in a.differences] == []
+
+
+def test_relative_library_folder_is_an_error():
+    with pytest.raises(RulesError, match="full folder path"):
+        parse_rules('[libraries."media/anime".checks]\naudio_codec = "low"\n')

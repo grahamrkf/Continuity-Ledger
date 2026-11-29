@@ -72,6 +72,9 @@ _CHECK_LIST = [
           "An audio track the rest of the season has is missing.", "high", "high", ("ignore_commentary",)),
     Check("missing_audio_show", "missing_in_show", "Missing audio across the show",
           "An audio language most episodes of the show have is missing.", "high", "high"),
+    Check("missing_audio_show_partial", "missing_in_show", "Missing audio only part of the show has",
+          "An audio language 50-80% of the show's episodes have is missing (often a dub that covers only "
+          "some seasons).", "high", "medium"),
     Check("dub_not_yet", "missing_in_show", "Recent episodes without the dub",
           "The latest episodes lack a language the rest of the show has; often the dub is not out yet.",
           "low", "off"),
@@ -105,11 +108,20 @@ _CHECK_LIST = [
     Check("channels_fewer", "channels_differs", "Fewer audio channels",
           "An audio track has fewer channels than the others (for example 2.0 instead of 5.1).",
           "high", "high", ("channels_when_same_language", "channel_layout_variants")),
+    Check("channels_mono", "channels_differs", "Stereo dropping to mono",
+          "The main audio track is mono where the others are stereo.", "high", "medium",
+          ("channels_when_same_language",)),
+    Check("channels_fewer_dub", "channels_differs", "Fewer channels on another language",
+          "An audio track other than the group's main (default) one has fewer channels.", "high", "low",
+          ("channels_when_same_language", "channel_layout_variants")),
     Check("channels_more", "channels_differs", "More audio channels",
           "An audio track has more channels than the others.", "low", "off",
           ("channels_when_same_language", "channel_layout_variants")),
     Check("video_resolution", "video_differs", "Different resolution", "The video has another resolution.",
           "medium", "medium", ("resolution_pct",)),
+    Check("video_resolution_minor", "video_differs", "Different resolution, same class",
+          "Another resolution within the same class (SD, 720p, 1080p, 2160p); only with resolution_class.",
+          "medium", "low", ("resolution_class", "resolution_pct")),
     Check("video_codec", "video_differs", "Different video codec", "The video uses another codec.",
           "medium", "low"),
     Check("video_hdr", "video_differs", "Different HDR", "The video's HDR format differs.", "medium", "low"),
@@ -124,6 +136,9 @@ _CHECK_LIST = [
     Check("language_title_conflict", "language_title_conflict", "Tag and title disagree",
           "The language tag and the track title name different languages.", "medium", "medium",
           ("related_title_languages",)),
+    Check("language_title_conflict_signs", "language_title_conflict", "Signs track tag and title disagree",
+          "A signs/songs subtitle whose title names another language than its tag (often 'English Signs' "
+          "tagged jpn).", "medium", "low"),
     Check("language_from_title", "language_from_title", "Language read from title",
           "An untagged track whose title names a language.", "low", "low"),
     Check("pref_missing_audio", "pref_missing_audio", "Lacks preferred audio",
@@ -176,6 +191,9 @@ _EQUIVALENCE_LIST = [
             "5.1 and 5.1(side) count as the same.", False, True),
     Setting("audio_codec_when_channels_match", "Ignore audio codec when channels match",
             "A different audio codec is not reported when the channel count is the same.", False, True),
+    Setting("resolution_class", "Compare resolution classes",
+            "Compare SD, 720p, 1080p and 2160p; another size within the same class is a minor finding.",
+            False, True),
     Setting("subtitle_codec", "Subtitle formats", "exact: any format change is reported; text-vs-image: "
             "only a change between text (SRT, ASS) and image (PGS, VobSub) formats.",
             "exact", "text-vs-image", ("exact", "text-vs-image")),
@@ -218,7 +236,8 @@ GROUP_SETTINGS: dict[str, Setting] = {s.name: s for s in _GROUP_LIST}
 AUDIO_CHECKS = frozenset({"missing_audio", "audio_untagged", "extra_audio", "audio_default", "unreadable",
                           "pref_missing_audio", "pref_untagged_audio", "pref_default"})
 # Checks folded into one "different release" line.
-RELEASE_CHECKS = frozenset({"audio_codec", "subtitle_codec", "video_codec", "video_resolution", "video_hdr",
+RELEASE_CHECKS = frozenset({"audio_codec", "subtitle_codec", "video_codec", "video_resolution",
+                            "video_resolution_minor", "video_hdr",
                             "video_bit_depth", "audio_default", "subtitle_default", "audio_order",
                             "subtitle_order"})
 
@@ -240,7 +259,7 @@ def _channel_count(text: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-_VIDEO_SUBJECTS = {"video resolution": "video_resolution", "video video codec": "video_codec",
+_VIDEO_SUBJECTS = {"video resolution": "video_resolution", "video resolution (same class)": "video_resolution_minor", "video video codec": "video_codec",
                    "video HDR": "video_hdr", "video bit depth": "video_bit_depth", "video video": "video_missing"}
 
 
@@ -636,6 +655,8 @@ class _Parser:
         untagged = item.get("untagged")
         if untagged is not None:
             untagged = _language(untagged, lambda m: self.error(m, keys + ["untagged"]))
+        elif match:
+            untagged = when.split(":", 1)[1]  # untagged audio counts as the condition's language
         return Requirement(track, language, when, priority, untagged)
 
 
@@ -655,6 +676,9 @@ def parse_rules(text: str, path: str | None = None) -> RuleSet:
         if not isinstance(table, dict):
             parser.error(f"{section} must be a table", [section])
         for name, body in table.items():
+            if section == "libraries" and not os.path.isabs(os.path.expanduser(name)):
+                parser.error(f"library {name!r}: use the full folder path, such as \"/media/anime\"",
+                             [section, name])
             if not isinstance(body, dict):
                 parser.error(f"{section} {name!r}: expected a table of settings", [section, name])
             target[name] = parser.layer(body, [section, name])

@@ -139,7 +139,7 @@ def _file_row(audit: GroupAudit, media: MediaFile, audio_slots: int, sub_slots: 
     marks: set[str] = set()
     subjects = {x for d in diffs for x in release_subjects(d)}
     kinds = {d.kind for d in diffs}
-    if "video resolution" in subjects:
+    if any(x.startswith("video resolution") for x in subjects):
         marks.add("resolution")
     if "video video codec" in subjects:
         marks.add("vcodec")
@@ -597,7 +597,7 @@ def overview_table(result: AuditResult, audio_slots: int = 4, sub_slots: int = 4
             if any(x.startswith("video ") for x in subjects):
                 marks.add("video")
                 # Show the exact size when the resolution is what differs.
-                if "video resolution" in subjects and media.video:
+                if any(x.startswith("video resolution") for x in subjects) and media.video:
                     v = media.video
                     row["video"] = str(row["video"]).replace(_resolution_label(v), f"{v.width}x{v.height}", 1)
             for kind, prefix, slots in (("audio", "a", audio_slots), ("subtitle", "s", sub_slots)):

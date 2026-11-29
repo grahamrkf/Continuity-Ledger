@@ -7,6 +7,7 @@ its season has ranks above a different default flag or an extra track.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from continuity_ledger.application.rules import VARIED_KIND, highest, strict_priority
@@ -69,8 +70,8 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
             note = ""
             if kind == "missing_in_show" and actual.startswith("missing, recent"):
                 note = SHOW_LATEST_NOTE
-            elif (kind == "missing_track" and subject.startswith("audio ") and run[-1] == last
-                  and len(run) >= 2 and run[0] > 0):
+            elif (kind == "missing_track" and subject.startswith("audio ") and len(run) >= 2
+                  and _latest(audit, run, last)):
                 # The season's latest episodes lack a track: probably a dub that is not out yet.
                 level, source = rules.priority("dub_not_yet") if rules else ("low", "")
                 rule, note = "dub_not_yet", LATEST_NOTE
@@ -85,13 +86,35 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
     return issues
 
 
+_EPISODE = re.compile(r"S(\d{1,4})E(\d{1,4})", re.IGNORECASE)
+
+
+def _episode(name: str) -> tuple[int, int] | None:
+    match = _EPISODE.search(name)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def _latest(audit: GroupAudit, run: list[int], last: int) -> bool:
+    """True when a run of files are the group's latest episodes, but not all of them.
+
+    Uses SxxEyy episode numbers when every file has one (file names can sort differently
+    from episode order), else the order of the files."""
+    numbers = [_episode(m.name) for m in audit.group.files]
+    if all(numbers):
+        inside = [numbers[i] for i in run]
+        outside = [numbers[i] for i in range(len(numbers)) if i not in set(run)]
+        return bool(outside) and min(inside) > max(outside)
+    return run[-1] == last and run[0] > 0
+
+
 VARIED_SHARE = 0.8  # a group "varies" when at least 80% of its files have medium or low findings
 
 
 def _summarize_varied(audit: GroupAudit, issues: list[Issue], rules) -> list[Issue]:
     n = len(audit.group.files)
     minor = [i for i in issues if i.priority in ("medium", "low")]
-    files = {f for i in minor for f in i.files}
+    # Untagged audio alone does not make a group "varied"; it is folded in when the group is.
+    files = {f for i in minor if i.rule != "audio_untagged" for f in i.files}
     if n < 3 or len(files) < n * VARIED_SHARE or len(minor) < 2:
         return issues
     order = {m.relative_path: i for i, m in enumerate(audit.group.files)}

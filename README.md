@@ -111,7 +111,7 @@ The spreadsheet is meant for reading. The JSON report has every detail, untrunca
 
 ## Audit rules
 
-What gets reported, and how important it is, is set by **rules**. Without a rules file the *standard* preset is used. It leaves out the usual noise: SDH, forced and external variants of a subtitle language, untagged audio where the others are tagged (one low line instead of three), small crops (704x480 vs 720x480), subtitle format changes within text or image formats, commentary tracks, extra subtitle languages and bit depth. A file that differs from its season in several release properties gets one "different release" line, and Specials and extras folders are not reported. `--preset strict` reports every difference, as in 0.1.
+What gets reported, and how important it is, is set by **rules**. Without a rules file the *standard* preset is used. It leaves out the usual noise: SDH, forced and external variants of a subtitle language, untagged audio where the others are tagged (one low line instead of three), small crops (704x480 vs 720x480; a size change within SD, 720p, 1080p or 2160p is low), channel drops on a dub rather than the main audio (low), subtitle format changes within text or image formats, commentary tracks, extra subtitle languages and bit depth. A file that differs from its season in several release properties gets one "different release" line, and Specials and extras folders are not reported. `--preset strict` reports every difference, as in 0.1.
 
 To change anything, copy [`rules.example.toml`](rules.example.toml) to `~/.config/continuity-ledger/rules.toml` (or pass `--rules PATH`). Every check can be set to `critical`, `high`, `medium`, `low` or `off`, everywhere, for one library folder or for one show:
 

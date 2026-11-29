@@ -134,6 +134,37 @@ def _size(text: str) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
+MINOR_RESOLUTION = "video resolution (same class)"
+FULL_SUBTITLE_ROLES = frozenset({"main", "sdh"})
+
+
+def resolution_tier(value: str) -> str:
+    """SD, 720p, 1080p or 2160p, from the width or height, whichever is larger for its class."""
+    size = _size(value)
+    if size is None:
+        return value
+    width, height = size
+    if width >= 3000 or height >= 1800:
+        return "2160p"
+    if width >= 1700 or height >= 1000:
+        return "1080p"
+    if width >= 1100 or height >= 650:
+        return "720p"
+    return "SD"
+
+
+def _channel_rule(baseline: str, actual: str, main_track: bool) -> str:
+    from continuity_ledger.application.rules import _channel_count
+    base, now = _channel_count(baseline), _channel_count(actual)
+    if base is not None and now is not None and now > base:
+        return "channels_more"
+    if not main_track:
+        return "channels_fewer_dub"
+    if base == 2 and now == 1:
+        return "channels_mono"
+    return "channels_fewer"
+
+
 def resolution_classes(values: dict[str, str], pct: float) -> dict[str, str]:
     """Map each resolution to the most common resolution within ``pct`` percent of it."""
     if pct <= 0:
@@ -193,8 +224,10 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
 
     roles_eq, ext_eq = eq("subtitle_roles_count_as_language"), eq("external_subs_count_as_embedded")
 
-    def compatible(a: str, b: str) -> bool:
-        """Two different subtitle track groups that count as the same language under the rules."""
+    def compatible(a: str, b: str, full: bool = False) -> bool:
+        """Two different subtitle track groups that count as the same language under the rules.
+        With ``full``, a missing full subtitle (main or SDH) is only replaced by a full one,
+        never by a forced or signs track."""
         ka, la, ra, _ = a.split(":")
         kb, lb, rb, _ = b.split(":")
         if ka != "subtitle" or kb != "subtitle" or la != lb or a == b:
@@ -202,6 +235,8 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
         role_a, role_b = ra.split("+")[0], rb.split("+")[0]
         ext_a, ext_b = ra.endswith("+ext"), rb.endswith("+ext")
         if role_a == role_b and ext_a == ext_b:
+            return False
+        if full and role_a in FULL_SUBTITLE_ROLES and role_b not in FULL_SUBTITLE_ROLES:
             return False
         return (role_a == role_b or roles_eq) and (ext_a == ext_b or ext_eq)
 
@@ -232,7 +267,7 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                        source, baseline_layout)
     if source in ("single", "inventory"):
         _file_facts(audit, labels, rules)
-        _finish(audit, options, rules, ())
+        _finish(audit, options, rules, show_diffs)
         return audit
 
     def diff(media: MediaFile, kind: str, subject: str, baseline: str, actual: str) -> None:
@@ -248,7 +283,7 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
             if file_layouts[media.relative_path] == baseline_layout:
                 continue
             for key in base_ids:
-                if key not in ids and key not in deferred and not any(compatible(key, k) for k in ids):
+                if key not in ids and key not in deferred and not any(compatible(key, k, True) for k in ids):
                     expected = "present, additional" if sub_rank.get(key, 0) > 0 else "present"
                     diff(media, "missing_track", f"{key.split(':')[0]} {labels[key]}", expected,
                          _swap_text(key, [k for k in ids if k not in base_ids]))
@@ -282,7 +317,7 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                 for media in files:
                     has = media.relative_path in holders
                     if len(holders) * 2 > n and not has:
-                        if not any(compatible(tg.id, k) for k in compared[media.relative_path]):
+                        if not any(compatible(tg.id, k, True) for k in compared[media.relative_path]):
                             diff(media, "missing_track", subject, expected, "missing")
                     elif len(holders) * 2 < n and has:
                         if not any(compatible(tg.id, k) for k in common):
@@ -305,7 +340,12 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                 continue
             diff(media, "default_differs", f"{kind} default", expected, actual)
 
-    # Codec and channels within each track group.
+    # Codec and channels within each track group. The group's main audio track is the one most
+    # files mark as default (else the most common): a channel drop there matters more than on a dub.
+    default_counts = Counter(k for m in files for k, st in compared[m.relative_path].items()
+                             if k.startswith("audio:") and st.default)
+    main_audio = (default_counts.most_common(1)[0][0] if default_counts
+                  else next((tg.id for tg in track_groups["audio"] if counted(tg.id)), None))
     if options.compare_codecs:
         for kind in TRACK_TYPES:
             for tg in track_groups[kind]:
@@ -344,14 +384,16 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                             continue
                         diff(media, "codec_differs", f"{kind} {tg.label} codec", shown,
                              stream_of[path].codec or "unknown")
-                if channel_expected is not None and not eq("channels_when_same_language"):
+                if channel_expected is not None and not eq("channels_when_same_language") and kind == "audio":
+                    main_track = tg.id == main_audio
                     shown = next(_channels(stream_of[p]) for p, v in channel_values.items() if v == channel_expected)
                     if baseline_file in stream_of:
                         shown = _channels(stream_of[baseline_file])
                     for media in holders:
                         if channel_values[media.relative_path] != channel_expected:
-                            diff(media, "channels_differs", f"{kind} {tg.label} channels", shown,
-                                 _channels(stream_of[media.relative_path]))
+                            stream = stream_of[media.relative_path]
+                            diff(media, "channels_differs", f"{kind} {tg.label} channels", shown, _channels(stream))
+                            audit.differences[-1].rule = _channel_rule(shown, _channels(stream), main_track)
 
     # Video properties.
     if options.compare_video:
@@ -364,6 +406,20 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                 classes = resolution_classes(values, rules.tol("resolution_pct"))
                 mapped = {p: classes[v] for p, v in values.items()}
             expected = mapped[baseline_file] if baseline_file else clear_majority(list(mapped.values()))
+            if name == "resolution" and eq("resolution_class"):
+                # Compare SD / 720p / 1080p / 2160p; a change within a class is a minor finding.
+                tiers = {p: resolution_tier(v) for p, v in values.items()}
+                tier = tiers[baseline_file] if baseline_file else clear_majority(list(tiers.values()))
+                if tier is not None:
+                    shown = expected or next(mapped[p] for p, t in tiers.items() if t == tier)
+                    for media in files:
+                        path = media.relative_path
+                        if tiers[path] != tier:
+                            diff(media, "video_differs", "video resolution", f"{shown} ({tier})",
+                                 f"{values[path]} ({tiers[path]})")
+                        elif expected is not None and mapped[path] != expected:
+                            diff(media, "video_differs", MINOR_RESOLUTION, expected, values[path])
+                continue
             if expected is None:
                 continue
             for media in files:
@@ -459,11 +515,17 @@ def _file_facts(audit: GroupAudit, labels: dict[str, str], rules: EffectiveRules
                 if rules is not None and rules.eq("related_title_languages") and (
                         RELATED_LANGUAGES.get(stream.language) == title_language):
                     continue
+                if stream.role == "signs":
+                    audit.differences.append(Difference(
+                        audit.group.key, media.relative_path, "language_title_conflict", subject,
+                        f"tag {stream.language}", f'title "{stream.title}"', rule="language_title_conflict_signs"))
+                    continue
                 audit.differences.append(Difference(
                     audit.group.key, media.relative_path, "language_title_conflict", subject,
                     f"tag {stream.language}", f'title "{stream.title}"'))
 
 
+SHOW_MOSTLY = 0.8  # a language at least 80% of the show's episodes have is one of its main languages
 DUB_TAIL_SHARE = 0.75  # the show's latest episodes: a final stretch where at least 75% lack the track
 RECENT = "missing, recent episodes"
 UNTAGGED = "und"
@@ -531,6 +593,8 @@ def show_audio_differences(groups: list[MediaGroup]) -> tuple[dict[str, set[str]
                     actual = RECENT if tail is not None and i >= tail else "missing"
                 found[g.key].append(Difference(g.key, media.relative_path, "missing_in_show",
                                                f"audio {lang}", baseline, actual))
+                if actual == "missing" and count < n * SHOW_MOSTLY:
+                    found[g.key][-1].rule = "missing_audio_show_partial"
     return deferred, found
 
 

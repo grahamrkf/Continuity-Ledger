@@ -362,7 +362,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
     if args.show is not None:
         folder = args.show.expanduser().absolute()
         show = _show_name(folder)
-        print(f"Rules for {folder}" + (f" (show {show!r})" if show else "")
+        print(f"Rules for {folder}" + (f" (show or folder name {show!r})" if show else "")
               + (f", from {rules.source}" if rules.source else ", no rules file") + ":")
         for line in rules.effective(str(folder), show).lines():
             print(line)
