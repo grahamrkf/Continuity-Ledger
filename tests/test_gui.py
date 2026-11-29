@@ -75,7 +75,7 @@ def test_rules_dialog_saves_a_file_the_cli_reads(window, tmp_path, qtbot):
     roots, shows = window._scope_names()
     dialog = RulesDialog(window.rules, roots, shows, window, path=tmp_path / "rules.toml",
                          scope="show:Pebble & Pip (2015)")
-    dialog.applied.connect(window._rules_applied)
+    dialog.saved.connect(window._rules_saved)
     row = next(r for r in range(dialog.checks.rowCount()) if dialog.checks.item(r, 0).data(0x0100) == "channels_fewer")
     dialog.checks.cellWidget(row, 3).setCurrentText("low")
     assert "low  (show:Pebble & Pip (2015))" == dialog.checks.item(row, 4).text()
@@ -112,3 +112,90 @@ def test_scan_dialog_stores_settings_in_the_catalog(window, tmp_path):
     stored = catalog.scan_settings(dialog.libraries[1]["id"])
     catalog.close()
     assert stored["exclude_dirs"] == ["@eaDir", ".Trash"] and stored["include_extras"] is True
+
+
+def _issue_texts(window):
+    out = []
+    for i in range(window.issues.topLevelItemCount()):
+        top = window.issues.topLevelItem(i)
+        out += [top.text(0)] + [top.child(j).text(0) for j in range(top.childCount())]
+    return out
+
+
+def test_hide_for_now_changes_nothing_on_disk(window, tmp_path, qtbot):
+    rules_file = tmp_path / "config" / "continuity-ledger" / "rules.toml"
+    window.nav.setCurrentItem(window.nav.topLevelItem(1))  # cartoons
+    assert any("much shorter" in t for t in _issue_texts(window))
+    window.hide_for_now("show:Pebble & Pip (2015)", "duration_short")
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    window._refresh_files()
+    texts = _issue_texts(window)
+    assert not any("much shorter" in t for t in texts)
+    assert "Hidden for now (1 finding)" in texts and "Much shorter than the rest: 1 finding here" in texts
+    assert window.hidden_label.isVisible() or window.hidden_label.text().startswith("Hidden for now: 1 check")
+    assert not rules_file.exists()  # nothing written
+    assert window.rules.hidden == {} and "duration_short" not in window.rules.effective(None, None).hidden
+    window.set_hidden({})
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    window._refresh_files()
+    assert any("much shorter" in t for t in _issue_texts(window))
+
+
+def test_hidden_checks_survive_trying_and_saving_rules(window, tmp_path, qtbot):
+    window.set_hidden({"global": {"audio_default"}})
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    window._rules_tried(window.rules.with_override("global", "file_size", "off"))
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    assert window.rules_unsaved and window.unsaved_bar.isVisibleTo(window)
+    assert "unsaved changes" in window.mode_label.text()
+    assert window.hidden == {"global": {"audio_default"}}
+    window.revert_rules()
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    assert not window.rules_unsaved and not window.unsaved_bar.isVisibleTo(window)
+    assert window.rules.effective(None, None).priority("file_size")[0] != "off"
+
+
+def test_right_click_save_does_not_save_tried_rules(window, tmp_path, qtbot):
+    from continuity_ledger.application.rules import load_rules
+    window._rules_tried(window.rules.with_override("global", "file_size", "off"))
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    window._override("global", "duration_short", "low")
+    qtbot.waitUntil(lambda: len(window.trees) == 4, timeout=10000)
+    saved = load_rules(tmp_path / "config" / "continuity-ledger" / "rules.toml")
+    assert saved.global_.checks == {"duration_short": "low"}  # the tried file_size change is not saved
+    assert window.rules.global_.checks == {"file_size": "off", "duration_short": "low"}
+    assert window.rules_unsaved
+
+
+def test_rules_dialog_try_then_discard_on_close(window, tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from continuity_ledger.gui.rules_dialog import RulesDialog
+
+    roots, shows = window._scope_names()
+    dialog = RulesDialog(window.rules, roots, shows, window, path=tmp_path / "rules.toml")
+    dialog.tried.connect(window._rules_tried)
+    discarded = []
+    dialog.discarded.connect(lambda: discarded.append(True))
+    row = next(r for r in range(dialog.checks.rowCount()) if dialog.checks.item(r, 0).data(0x0100) == "audio_codec")
+    dialog.checks.cellWidget(row, 3).setCurrentText("off")
+    assert dialog._pending()
+    assert dialog.try_rules() and window.rules_unsaved and not dialog._pending()
+    assert not (tmp_path / "rules.toml").exists()
+
+    monkeypatch.setattr(QMessageBox, "exec",
+                        lambda box: next(b for b in box.buttons() if b.text() == "Discard").click())
+    dialog.reject()
+    assert discarded
+
+
+def test_hide_dialog_lists_counts_and_returns_choice(qtbot):
+    from PySide6.QtCore import Qt
+    from continuity_ledger.gui.hide_dialog import HideChecksDialog
+
+    dialog = HideChecksDialog({"show:X": {"file_size"}}, {"audio_default": 7}, None)
+    qtbot.addWidget(dialog)
+    assert dialog.table.item(0, 1).text() == "Different default audio" and dialog.table.item(0, 2).text() == "7"
+    dialog.table.item(0, 0).setCheckState(Qt.Checked)
+    assert dialog.result_hidden() == {"show:X": {"file_size"}, "global": {"audio_default"}}
+    dialog._unhide("show:X", "file_size")
+    assert dialog.result_hidden() == {"global": {"audio_default"}}

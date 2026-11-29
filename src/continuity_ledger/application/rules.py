@@ -367,6 +367,7 @@ class EffectiveRules:
     groups: dict[str, tuple[str, str]]
     require: list[tuple[Requirement, str]]
     ignored: tuple[bool, str, str] = (False, "", "")  # (ignored, reason, scope)
+    hidden: frozenset = frozenset()  # checks hidden for now (GUI session only; never in the rules file)
 
     def priority(self, check: str) -> tuple[str, str]:
         return self.checks.get(check, ("low", "default"))
@@ -427,6 +428,24 @@ class RuleSet:
     libraries: dict[str, Layer] = field(default_factory=dict)  # folder prefix -> layer
     shows: dict[str, Layer] = field(default_factory=dict)  # show folder name -> layer
     source: str | None = None  # file the rules came from
+    # Checks hidden for now, per scope (global, library:PATH, show:NAME). Only the GUI sets these;
+    # they are never written to the rules file and do not change any priority.
+    hidden: dict[str, set[str]] = field(default_factory=dict)
+
+    def hidden_for(self, path: str | None, show: str | None) -> frozenset:
+        out: set[str] = set()
+        for scope, checks in self.hidden.items():
+            kind, _, name = scope.partition(":")
+            if (scope == "global" or (kind == "library" and path and _within(path, name))
+                    or (kind == "show" and show and (name == show or _show_key(name) == _show_key(show)))):
+                out |= checks
+        return frozenset(out)
+
+    def with_hidden(self, hidden: dict[str, set[str]]) -> "RuleSet":
+        """A copy with these checks hidden for now (replacing any hidden before)."""
+        out = copy.copy(self)
+        out.hidden = {scope: set(checks) for scope, checks in hidden.items() if checks}
+        return out
 
     def scopes(self, path: str | None, show: str | None) -> list[tuple[str, Layer]]:
         """The layers that apply, weakest first: global, longest matching library, show."""
@@ -469,7 +488,8 @@ class RuleSet:
             if layer.ignore is not None:
                 ignored = (layer.ignore, layer.reason, scope)
         require = [(r, s) for r, s in reqs.values() if r.priority != "off"]
-        return EffectiveRules(self.preset, e_checks, e_tols, e_eqs, e_sums, e_grps, require, ignored)
+        return EffectiveRules(self.preset, e_checks, e_tols, e_eqs, e_sums, e_grps, require, ignored,
+                              self.hidden_for(path, show))
 
     def layer(self, scope: str, create: bool = True) -> Layer | None:
         if scope == "global":
@@ -873,6 +893,9 @@ def apply_rules(audit, rules: EffectiveRules) -> None:
             d.rule, d.rule_source, d.priority = check, source, level
         if d.priority == "off":
             continue
+        if d.rule in rules.hidden:
+            audit.hidden.append(d)
+            continue
         kept.append(d)
 
     if rules.summarize("releases"):
@@ -902,7 +925,7 @@ def _summarize_releases(audit, diffs: list[Difference], rules: EffectiveRules) -
             audit.group.key, d.file, RELEASE_KIND, "release", "the group's usual release",
             "; ".join(f"{p.subject}: {p.actual}" for p in parts),
             rule=RELEASE_KIND, rule_source=rules.summary["releases"][1],
-            priority=highest(p.priority for p in parts)))
+            priority=highest(p.priority for p in parts), parts=tuple(sorted({p.rule for p in parts}))))
     return out
 
 

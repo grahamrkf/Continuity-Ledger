@@ -457,3 +457,24 @@ def test_1280x960_counts_as_1080p_class():
 def test_audio_requirement_counts_untagged_as_the_required_language():
     rules = parse_rules('[[require]]\naudio = "eng"\npriority = "medium"\n')
     assert rules.global_.require[0].untagged == "eng"
+
+
+def test_hidden_checks_are_kept_apart_and_never_saved():
+    files = []
+    for n, (width, codec) in enumerate([(720, "ass"), (720, "ass"), (1280, "hdmv_pgs_subtitle"), (720, "ass")], 1):
+        f = ep(n, [audio("eng"), sub("eng")])
+        f.streams[0].width, f.streams[0].height = width, 480 if width == 720 else 720
+        f.streams[2].codec = codec
+        files.append(f)
+    [line] = audit_group(group_of(*files), STANDARD).differences
+    assert line.kind == "release_differs" and line.parts == ("subtitle_codec", "video_resolution")
+    # Hiding one folded check: the other is reported on its own, the hidden one is kept apart.
+    hidden = STANDARD.rules.with_hidden({f"show:{SHOW}": {"subtitle_codec"}})
+    audit = audit_group(group_of(*files), AuditOptions(rules=hidden))
+    assert [d.rule for d in audit.differences] == ["video_resolution"]
+    assert [d.rule for d in audit.hidden] == ["subtitle_codec"]
+    # Another show is not affected, and hidden checks are not part of the rules file.
+    other = audit_group(MediaGroup(key="Other/Season 01", show="Other", season="Season 01", how="season",
+                                   files=files), AuditOptions(rules=hidden))
+    assert [d.kind for d in other.differences] == ["release_differs"]
+    assert "subtitle_codec" not in dump_rules(hidden) and STANDARD.rules.hidden == {}

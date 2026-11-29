@@ -38,6 +38,7 @@ class Issue:
     note: str = ""
     rule: str = ""  # the check that set the priority
     rule_source: str = ""  # the scope that set it: preset:standard, global, library:/path, show:Name
+    parts: tuple = ()  # for a "different release" line: the checks folded into it
 
     @property
     def count(self) -> int:
@@ -75,11 +76,12 @@ def _issues_for_group(audit: GroupAudit) -> list[Issue]:
                 # The season's latest episodes lack a track: probably a dub that is not out yet.
                 level, source = rules.priority("dub_not_yet") if rules else ("low", "")
                 rule, note = "dub_not_yet", LATEST_NOTE
-                if level == "off":
+                if level == "off" or "dub_not_yet" in rules.hidden:
                     continue
             issues.append(Issue(
                 level, audit.group.key, audit.group.show, audit.group.season, kind, subject, baseline,
                 actual, [audit.group.files[i].relative_path for i in run], run[0], note, rule, source,
+                sample.parts,
             ))
     if rules is not None and rules.summarize("varied_groups"):
         issues = _summarize_varied(audit, issues, rules)
