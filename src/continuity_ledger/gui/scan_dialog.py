@@ -280,8 +280,9 @@ class ScanDialog(QDialog):
             notes.append("ffprobe was not found on this computer; install FFmpeg to scan here.")
         if lib and not os.path.isdir(lib["root"]):
             notes.append("This folder is not reachable on this computer, so scan it where the media is, for "
-                         "example on the server with the CLI. Settings saved here change only this copy of "
-                         "the catalog.")
+                         "example on the server with the CLI. Settings saved here go into the catalog file "
+                         "you opened, and a scan with that file uses them. Don't save while a scan is "
+                         "writing to the same file.")
         self.note.setText(" ".join(notes))
         idle = not self.progress.running
         has_ffprobe = bool(ffprobe.ffprobe_path())
