@@ -18,7 +18,7 @@ Use a Python application core that is independent of presentation and invocation
              ┌────────────────┼────────────────┐
              ▼                ▼                ▼
        ┌───────────┐    ┌────────────┐   ┌──────────────┐
-       │ PySide6   │    │ Typer CLI  │   │ Future API   │
+       │ PySide6   │    │ CLI        │   │ Future API   │
        │ Desktop   │    │            │   │ / Ledgarr    │
        └───────────┘    └────────────┘   └──────────────┘
                               │
@@ -36,7 +36,7 @@ Do not make the core import GUI modules or depend on command-line output intende
 
 - **Language:** Python 3, with type hints.
 - **Desktop GUI:** PySide6 (Qt).
-- **CLI:** Typer.
+- **CLI:** argparse from the standard library, so the only Python dependency is openpyxl (installable from distribution packages without a virtual environment).
 - **Validation/models:** Pydantic or dataclasses, selected consistently.
 - **Local persistence:** SQLite, with a small migration mechanism.
 - **Media probing:** FFprobe as the primary structured probe; optional MediaInfo for supplemental fields.

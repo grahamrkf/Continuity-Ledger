@@ -27,8 +27,52 @@ Scan results and reports describe your library. Continuity Ledger writes them on
 
 ## Proposed stack
 
-Python core, Typer CLI, openpyxl reports, SQLite probe cache and sessions, FFprobe, MKVToolNix, optional MediaInfo and FFmpeg (stream copy only), and a PySide6 desktop GUI later. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+Python core, argparse CLI (no extra dependency), openpyxl reports, SQLite probe cache and sessions, FFprobe, MKVToolNix, optional MediaInfo and FFmpeg (stream copy only), and a PySide6 desktop GUI later. See [Software Design](SOFTWARE_DESIGN.md) and [Technical Design](TECHNICAL_DESIGN.md).
+
+## Install
+
+Linux first. On Debian, Ubuntu or Linux Mint:
+
+```bash
+sudo apt install ffmpeg python3-openpyxl
+git clone https://github.com/grahamrkf/Continuity-Ledger.git
+cd Continuity-Ledger
+./continuity-ledger tools        # checks that ffprobe was found
+```
+
+No virtual environment is needed. Alternatively, `pip install .` installs a `continuity-ledger` command.
+
+## Usage
+
+Audit one show or season first; whole libraries take a while on the first run. Probe results are cached (in `~/.cache/continuity-ledger/`), so re-running on unchanged files is fast.
+
+```bash
+# One season, spreadsheet report
+./continuity-ledger audit "/media/anime/Example Show (2020)/Season 01" --xlsx ~/reports/example.xlsx
+
+# A whole show, all report formats
+./continuity-ledger audit "/media/anime/Example Show (2020)" \
+    --xlsx ~/reports/show.xlsx --csv ~/reports/show-csv --json ~/reports/show.json
+
+# Quick test on the first 50 files of a library
+./continuity-ledger audit /media/anime --limit 50 --xlsx ~/reports/sample.xlsx
+
+# Use a specific episode as the baseline for its season instead of the majority
+./continuity-ledger audit "/media/anime/Example Show (2020)" --reference S01E01 --xlsx ~/reports/show.xlsx
+```
+
+Reports are refused if they would be written inside the scanned folder, so library data doesn't end up next to the media.
+
+### Reading the report
+
+- **Summary:** one row per group (season or folder) with the baseline layout and any other layouts found, with file counts.
+- **Files:** one row per file. `A1`, `A2`… and `S1`, `S2`… are the audio and subtitle track groups of that file's own season, so every episode lines up and a missing track shows as `—`. Shaded cells differ from the season's baseline; the Status column says `ok`, `≠ n` (n differences) or `no baseline`.
+- **Issues:** one row per difference: missing or extra track, different default, different order, codec, channels or video property.
+- **Tracks:** every track of every file, including files with dozens of subtitle tracks.
+- **Legend:** what the symbols mean.
+
+The baseline is the most common track layout in the group, unless `--reference` names a file. When no layout is clearly most common, the group is marked `no baseline` and its layouts are listed instead of guessed. Untagged (`und`) tracks are treated like any other language.
 
 ## Status
 
-Design stage. Linux is the first supported platform.
+Early development. The read-only audit CLI works; track editing and the desktop GUI come next.
