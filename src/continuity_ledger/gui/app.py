@@ -220,7 +220,7 @@ class MainWindow(QMainWindow):
             group.addAction(act)
             theme_menu.addAction(act)
         scan_menu = self.menuBar().addMenu("&Scan")
-        scan_menu.addAction(QAction("Scan &profiles…", self, triggered=self.scan_profiles))
+        scan_menu.addAction(QAction("&Libraries and scan settings…", self, triggered=self.scan_profiles))
         rules_menu = self.menuBar().addMenu("&Rules")
         rules_menu.addAction(QAction("&Edit rules…", self, shortcut=QKeySequence("Ctrl+R"),
                                      triggered=lambda: self.edit_rules()))
@@ -372,13 +372,22 @@ class MainWindow(QMainWindow):
 
     def scan_profiles(self) -> None:
         from continuity_ledger.gui.scan_dialog import ScanDialog
-        dialog = ScanDialog(self, catalog=str(self.view.path) if self.view else None)
+        if self.view is None:
+            path, _ = QFileDialog.getSaveFileName(self, "New catalog", str(Path.home() / "library.sqlite"),
+                                                  "Catalogs (*.sqlite)")
+            if not path:
+                return
+        else:
+            path = str(self.view.path)
+        dialog = ScanDialog(path, self)
         dialog.scanned.connect(self._catalog_updated)
         dialog.exec()
 
     def _catalog_updated(self, path: str) -> None:
         if self.view is not None and Path(path).resolve() == self.view.path.resolve():
             self._reopen()
+        elif self.view is None:
+            self.open_catalog(path)
 
     def _reopen(self) -> None:
         """Read the catalog again after a scan, keeping the selection."""
@@ -413,19 +422,8 @@ class MainWindow(QMainWindow):
         menu.exec(self.nav.viewport().mapToGlobal(pos))
 
     def rescan(self, folder: str) -> None:
-        """Re-scan one folder into the open catalog, with the settings of a profile that covers it."""
-        from continuity_ledger.application.scan_profiles import ScanProfile, ScanProfileError, load_scan_profiles
-        try:
-            profiles = load_scan_profiles()
-        except ScanProfileError:
-            profiles = {}
-        here = Path(self.view.path).resolve()
-        base = next((p for p in profiles.values()
-                     if p.catalog and Path(p.catalog).expanduser().resolve() == here
-                     and any(folder == f or folder.startswith(f.rstrip("/") + "/") for f in p.folders)), None)
-        profile = ScanProfile("re-scan", [folder], str(here)) if base is None else \
-            ScanProfile(**{**base.__dict__, "name": "re-scan", "folders": [folder], "catalog": str(here)})
-        self.scan_progress.start(profile)
+        """Re-scan one folder into the open catalog with its library's stored scan settings."""
+        self.scan_progress.start(str(self.view.path), [folder])
 
     def _rescan_finished(self, results) -> None:
         if results is not None and self.view is not None:

@@ -96,15 +96,19 @@ def test_right_click_override_turns_an_issue_off(window, tmp_path, qtbot):
     assert (tmp_path / "config" / "continuity-ledger" / "rules.toml").exists()
 
 
-def test_scan_dialog_saves_profiles(window, tmp_path):
-    from continuity_ledger.application.scan_profiles import load_scan_profiles
+def test_scan_dialog_stores_settings_in_the_catalog(window, tmp_path):
     from continuity_ledger.gui.scan_dialog import ScanDialog
+    from continuity_ledger.infrastructure.catalog import Catalog
 
-    dialog = ScanDialog(window, catalog="/tmp/lib.sqlite", path=tmp_path / "scans.toml")
-    dialog.name.setText("anime")
-    dialog._folder_item(str(tmp_path))
+    path = str(window.view.path)
+    dialog = ScanDialog(path, window)
+    assert [lib["name"] for lib in dialog.libraries] == ["anime", "cartoons", "movies", "shows"]
+    assert not dialog.scan_btn.isEnabled()  # the demo media is not reachable
+    dialog.list.setCurrentRow(1)
     dialog.exclude.setText("@eaDir, .Trash")
+    dialog.extras.setChecked(True)
     assert dialog.save()
-    profile = load_scan_profiles(tmp_path / "scans.toml")["anime"]
-    assert profile.folders == [str(tmp_path)] and profile.exclude_dirs == ["@eaDir", ".Trash"]
-    assert profile.catalog == "/tmp/lib.sqlite"
+    catalog = Catalog(path, readonly=True)
+    stored = catalog.scan_settings(dialog.libraries[1]["id"])
+    catalog.close()
+    assert stored["exclude_dirs"] == ["@eaDir", ".Trash"] and stored["include_extras"] is True

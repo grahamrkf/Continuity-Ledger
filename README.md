@@ -70,7 +70,7 @@ A read-only viewer for catalogs. It opens a catalog (also a copy on another comp
 
 Viewing never writes to the catalog. The rules preset can be switched in the toolbar. **Rules → Edit rules** shows every check, setting and requirement for everywhere, a library or a show, and saves `rules.toml` (the CLI reads the same file). Right-click an issue to stop reporting it, or lower or raise it, for that show, its library or everywhere.
 
-**Scan → Scan profiles** saves named sets of folders and scan settings in `~/.config/continuity-ledger/scans.toml` and runs them with progress and Cancel; right-click a library, show or season to re-scan just that folder. The CLI runs the same profiles: `continuity-ledger scan --profile anime`. Scanning needs the media folders on the computer running the GUI.
+**Scan → Libraries and scan settings** lists the catalog's libraries with the scan settings each one keeps in the catalog (skipped folders, extras, subtitle files, minimum size, file types, parallel reads), adds new libraries and scans with progress and Cancel; right-click a library, show or season to re-scan just that folder. Scanning needs the media folders on the computer running the GUI. On a server, `continuity-ledger scan --catalog library.sqlite` re-scans every library with the same stored settings (`--library NAME` for some of them).
 
 ```bash
 # Qt for Python (about 100 MB), in its own environment so system Python stays untouched
@@ -102,8 +102,11 @@ continuity-ledger audit "/media/anime/Example Show (2020)" --reference S01E01 --
 continuity-ledger audit /media/anime --prefer jpn,eng --xlsx ~/reports/anime.xlsx
 
 # Keep a catalog up to date (only new or changed files are probed)
-continuity-ledger scan /media/shows --catalog ~/ledger/library.sqlite
+continuity-ledger scan /media/shows --catalog ~/ledger/library.sqlite                       # add a library
+continuity-ledger scan --catalog ~/ledger/library.sqlite                                     # re-scan every library
+continuity-ledger scan --catalog ~/ledger/library.sqlite --library shows                     # just one library
 continuity-ledger scan "/media/shows/Example Show (2020)" --catalog ~/ledger/library.sqlite   # just one show
+continuity-ledger scan --catalog ~/ledger/library.sqlite --library anime --exclude-dir @eaDir  # change a stored setting
 
 # Audit from the catalog, without touching the media (works on another computer too)
 continuity-ledger audit --catalog ~/ledger/library.sqlite --offline --xlsx ~/reports/library.xlsx
