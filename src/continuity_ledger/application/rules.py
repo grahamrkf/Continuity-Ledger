@@ -137,6 +137,13 @@ _CHECK_LIST = [
     Check("file_size", "file_size", "Unusual file size",
           "Much smaller or larger per minute than the rest of the group.", "off", "low",
           ("size_low_pct", "size_high_pct")),
+    Check("season_split", "season_split", "Season split across folders",
+          "The show has two folders for the same season (Season 1 and Season 01). They are audited as one "
+          "season; the files in the smaller folder are reported.", "low", "low"),
+    Check("name_pattern", "name_pattern", "File name pattern differs",
+          "The file is named differently from the rest of its season: other text before the episode "
+          "number, another episode number style, or another layout after it. Release tags in brackets "
+          "are not compared.", "low", "low"),
     Check("language_title_conflict", "language_title_conflict", "Tag and title disagree",
           "The language tag and the track title name different languages.", "medium", "medium",
           ("related_title_languages",)),

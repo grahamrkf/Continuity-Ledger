@@ -13,6 +13,7 @@ from statistics import median
 
 from continuity_ledger.application.group import group_files
 from continuity_ledger.application.match_tracks import TRACK_TYPES, match_group
+from continuity_ledger.application.naming import merge_split_seasons, name_differences
 from continuity_ledger.application.preferences import ProfileSet, check_preferences
 from continuity_ledger.application.rules import (
     STRICT, EffectiveRules, RuleSet, apply_rules, check_requirements,
@@ -491,6 +492,10 @@ def audit_group(group: MediaGroup, options: AuditOptions, deferred: set[str] = f
                     diff(media, "file_size", "file size", f"{_mb(typical)} per minute (median)",
                          f"{_mb(rate)} per minute")
 
+    # A file name pattern that differs from the rest of the group.
+    if rules.priority("name_pattern")[0] != "off":
+        audit.differences.extend(name_differences(group))
+
     _file_facts(audit, labels, rules)
     _finish(audit, options, rules, show_diffs)
     return audit
@@ -642,7 +647,12 @@ def audit_scan(scan: ScanResult, options: AuditOptions | None = None) -> AuditRe
     groups = group_files(scan.readable, root_name, options.grouping, root_parent)
     for g in groups:
         g.library = scan.root
+    split_diffs: dict[str, list[Difference]] = {}
+    if options.grouping == "auto":
+        groups, split_diffs = merge_split_seasons(groups, season_number)
     deferred, show_diffs = show_audio_differences(groups) if options.grouping == "auto" else ({}, {})
+    for key, diffs in split_diffs.items():
+        show_diffs[key] = diffs + list(show_diffs.get(key, []))
     audits = [audit_group(g, options, deferred.get(g.key, set()), show_diffs=show_diffs.get(g.key, []))
               for g in groups]
     return AuditResult(

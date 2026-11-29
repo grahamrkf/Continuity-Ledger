@@ -214,6 +214,8 @@ def group_view(audit: GroupAudit, root: str = "") -> GroupView:
                     shared[c.key] = text
     issues = build_issues(single)
     title = audit.group.season or os.path.basename(audit.group.key.rstrip("/")) or audit.group.key
+    if len(audit.group.folders) > 1:
+        title = " + ".join(k.rsplit("/", 1)[-1] for k in audit.group.folders)
     return GroupView(audit, title, columns, rows, shared, issues, _counts(issues))
 
 

@@ -248,6 +248,7 @@ KIND_TEXT = {
     "pref_missing_subtitle": "lacks preferred subtitle",
     "release_differs": "different release", "required_missing": "required track missing",
     "file_size": "unusual file size", "group_varies": "files differ from each other",
+    "season_split": "season split across folders", "name_pattern": "file name pattern differs",
 }
 
 _EPISODE = re.compile(r"^S(\d+)E(\d+)(?:-?E(\d+))?", re.IGNORECASE)

@@ -19,6 +19,8 @@ channels_fewer = "medium"     # 5.1 dropping to stereo on the main audio: lower 
 # channels_mono = "medium"    # stereo dropping to mono (medium in standard)
 file_size = "medium"          # unusually small or large files
 # channels_differs = "low"    # a whole family at once: channels_fewer and channels_more
+# season_split = "medium"     # one season in two folders (Season 1 and Season 01); low by default
+# name_pattern = "off"        # a file named differently from the rest of its season; low by default
 
 [tolerances]
 resolution_pct = 10           # 704x480 counts as 720x480

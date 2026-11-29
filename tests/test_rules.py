@@ -412,7 +412,8 @@ def test_latest_episodes_follow_episode_numbers_not_name_order():
     audit = audit_group(group, STANDARD)
     from continuity_ledger.application.issues import _issues_for_group
     issues = _issues_for_group(audit)
-    assert [(i.rule, i.priority) for i in issues] == [("missing_audio", "high")]
+    # The names also change pattern (the year is dropped), a separate low finding.
+    assert [(i.rule, i.priority) for i in issues if i.rule != "name_pattern"] == [("missing_audio", "high")]
 
 
 def test_require_counts_untagged_audio_as_the_condition_language():

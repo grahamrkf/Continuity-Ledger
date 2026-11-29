@@ -92,6 +92,7 @@ class MediaGroup:
     how: str  # "season", "folder", "root", "manual"
     files: list[MediaFile] = field(default_factory=list)
     library: str = ""  # the scanned folder (or catalog library root) the group comes from
+    folders: list[str] = field(default_factory=list)  # group keys merged into this one (a split season)
 
 
 @dataclass
