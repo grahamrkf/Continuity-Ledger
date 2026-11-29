@@ -14,9 +14,9 @@ import tomllib
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QApplication, QStyleFactory, QCheckBox, QComboBox, QFileDialog, QHeaderView, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QSplitter, QTextBrowser, QToolBar, QTreeView, QTreeWidget, QTreeWidgetItem,
     QWidget,
 )
@@ -27,7 +27,7 @@ from continuity_ledger.application.library_view import (
     RANK, FileRow, GroupView, LibraryInfo, LibraryTree, LibraryView, default_rules,
 )
 from continuity_ledger.application.rules import PRESETS, RulesError, RuleSet
-from continuity_ledger.gui.models import LEVEL_COLORS, LEVEL_FILLS, FileTreeModel, Node, counts_text
+from continuity_ledger.gui.models import FileTreeModel, Node, counts_text, set_theme, theme
 from continuity_ledger.infrastructure.catalog import CatalogError
 from continuity_ledger.reports.tables import KIND_TEXT, display_show, episode_range, short_names, track_text
 
@@ -202,6 +202,14 @@ class MainWindow(QMainWindow):
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(QAction("Expand all", self, triggered=self.files.expandAll))
         view_menu.addAction(QAction("Collapse to seasons", self, triggered=lambda: self.files.expandToDepth(0)))
+        view_menu.addSeparator()
+        theme_menu = view_menu.addMenu("&Theme")
+        group = QActionGroup(self)
+        for name, label in (("system", "Follow the system"), ("light", "Light"), ("dark", "Dark")):
+            act = QAction(label, self, checkable=True, triggered=lambda _=False, n=name: self.set_theme(n))
+            act.setChecked(self.settings.get("theme", "system") == name)
+            group.addAction(act)
+            theme_menu.addAction(act)
         rules_menu = self.menuBar().addMenu("&Rules")
         rules_menu.addAction(QAction("Use rules &file…", self, triggered=self.choose_rules))
         rules_menu.addAction(QAction("&Reload rules", self, shortcut=QKeySequence("F5"), triggered=self.reload_rules))
@@ -460,8 +468,8 @@ class MainWindow(QMainWindow):
             if not group:
                 continue
             top = QTreeWidgetItem([f"{level.capitalize()} ({len(group)})"])
-            top.setForeground(0, QBrush(QColor(LEVEL_COLORS[level])))
-            top.setBackground(0, QBrush(QColor(LEVEL_FILLS[level])))
+            top.setForeground(0, QBrush(QColor(theme().level_text[level])))
+            top.setBackground(0, QBrush(QColor(theme().level_fill[level])))
             font = top.font(0)
             font.setBold(True)
             top.setFont(0, font)
@@ -510,6 +518,15 @@ class MainWindow(QMainWindow):
         else:
             self.details.setHtml(_show_html(node.payload))
 
+    def set_theme(self, name: str) -> None:
+        self.settings["theme"] = name
+        save_settings(self.settings)
+        apply_theme(QApplication.instance(), name)
+        self._refresh_files()
+        for i in range(self.nav.topLevelItemCount()):
+            if i in self.trees:
+                self._fill_library_item(i)
+
     def about(self) -> None:
         QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME}</b> {__version__}<br>Read-only viewer for library "
                           "catalogs. Nothing here changes your media or the catalog.")
@@ -522,10 +539,52 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+_SYSTEM_STYLE: str | None = None
+_SYSTEM_PALETTE: QPalette | None = None
+
+
+def _palette(dark: bool) -> QPalette:
+    pal = QPalette()
+    if dark:
+        colors = {QPalette.Window: "#1f2329", QPalette.WindowText: "#e8eaed", QPalette.Base: "#181b20",
+                  QPalette.AlternateBase: "#20252c", QPalette.Text: "#e8eaed", QPalette.Button: "#2a3038",
+                  QPalette.ButtonText: "#e8eaed", QPalette.ToolTipBase: "#2a3038", QPalette.ToolTipText: "#e8eaed",
+                  QPalette.Highlight: "#2f6fb3", QPalette.HighlightedText: "#ffffff",
+                  QPalette.PlaceholderText: "#8a96a3", QPalette.Link: "#7ab7ff"}
+    else:
+        colors = {QPalette.Window: "#f3f4f6", QPalette.WindowText: "#1f2328", QPalette.Base: "#ffffff",
+                  QPalette.AlternateBase: "#f6f8fa", QPalette.Text: "#1f2328", QPalette.Button: "#eceef1",
+                  QPalette.ButtonText: "#1f2328", QPalette.ToolTipBase: "#ffffe8", QPalette.ToolTipText: "#1f2328",
+                  QPalette.Highlight: "#2f6fb3", QPalette.HighlightedText: "#ffffff",
+                  QPalette.PlaceholderText: "#7a8692", QPalette.Link: "#1a5fb4"}
+    for role, color in colors.items():
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor("#7a8692"))
+    return pal
+
+
+def apply_theme(app: QApplication, name: str) -> None:
+    """``system`` keeps the desktop's own style and colours; ``light`` and ``dark`` use Qt's
+    Fusion style with a fixed palette, so the GUI looks the same on every desktop."""
+    global _SYSTEM_STYLE, _SYSTEM_PALETTE
+    if _SYSTEM_STYLE is None:
+        _SYSTEM_STYLE, _SYSTEM_PALETTE = app.style().name(), QPalette(app.palette())
+    if name == "system":
+        app.setStyle(QStyleFactory.create(_SYSTEM_STYLE) or app.style())
+        app.setPalette(_SYSTEM_PALETTE)
+        dark = _SYSTEM_PALETTE.color(QPalette.Base).lightness() < 128
+    else:
+        dark = name == "dark"
+        app.setStyle(QStyleFactory.create("Fusion"))
+        app.setPalette(_palette(dark))
+    set_theme("dark" if dark else "light")
+
+
 def _badge(item: QTreeWidgetItem, level: str | None, counts: dict[str, int]) -> None:
     if level:
         item.setText(1, f"{counts[level]} {level}")
-        item.setForeground(1, QBrush(QColor(LEVEL_COLORS[level])))
+        item.setForeground(1, QBrush(QColor(theme().level_text[level])))
         item.setToolTip(1, counts_text(counts))
     else:
         item.setText(1, "")
@@ -533,7 +592,7 @@ def _badge(item: QTreeWidgetItem, level: str | None, counts: dict[str, int]) -> 
 
 # ----- details pane (HTML) -------------------------------------------------------------
 
-STYLE = "<style>td,th{padding:1px 8px 1px 0;text-align:left;vertical-align:top} th{color:#555}</style>"
+STYLE = "<style>td,th{padding:1px 8px 1px 0;text-align:left;vertical-align:top} th{color:#8a96a3}</style>"
 
 
 def _e(text) -> str:
@@ -617,6 +676,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
+    apply_theme(app, load_settings().get("theme", "system"))
     window = MainWindow()
     window.show()
     if args.demo:

@@ -10,12 +10,40 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from continuity_ledger.application.library_view import RANK, FileRow, GroupView, ShowView
 from continuity_ledger.reports.tables import LEVEL_SHORT, MISSING
 
-LEVEL_COLORS = {"critical": "#b71c1c", "high": "#d84315", "medium": "#b8860b", "low": "#5c6b7a"}
-LEVEL_FILLS = {"critical": "#f9d6d5", "high": "#fbe3d3", "medium": "#fbf0cc", "low": "#e6ebf0"}
-MARK_FILL = "#f8d7a8"
-SHOW_FILL = "#dfe6ee"
-GROUP_FILL = "#eef2f6"
-DIM = "#8a96a3"
+@dataclass(frozen=True)
+class Theme:
+    name: str
+    text: str  # text on the fills below
+    dim: str
+    level_text: dict
+    level_fill: dict
+    mark_fill: str  # a value that differs from its season
+    show_fill: str
+    group_fill: str
+
+
+THEMES = {
+    "light": Theme("light", "#1f2328", "#7a8692",
+                   {"critical": "#b71c1c", "high": "#c2410c", "medium": "#8a6500", "low": "#4f5d6b"},
+                   {"critical": "#f9d6d5", "high": "#fbe3d3", "medium": "#fbf0cc", "low": "#e6ebf0"},
+                   "#f8d7a8", "#d5dee8", "#eef2f6"),
+    "dark": Theme("dark", "#e8eaed", "#98a4b0",
+                  {"critical": "#ff7b7b", "high": "#ffa066", "medium": "#f0c75e", "low": "#a9b8c6"},
+                  {"critical": "#4d1f22", "high": "#4a2a17", "medium": "#433816", "low": "#2b3440"},
+                  "#5c3d12", "#2e3b4a", "#222b35"),
+}
+_theme = THEMES["light"]
+
+
+def theme() -> Theme:
+    return _theme
+
+
+def set_theme(name: str) -> None:
+    global _theme
+    _theme = THEMES[name]
+
+
 MARKER = "≠ "
 
 
@@ -162,8 +190,14 @@ class FileTreeModel(QAbstractItemModel):
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
-        node: Node = index.internalPointer()
-        col = index.column()
+        value = self._data(index.internalPointer(), index.column(), role)
+        if value is None and role == Qt.ForegroundRole:
+            # Any cell with a fill gets text that is readable on it, whatever the system palette.
+            if self._data(index.internalPointer(), index.column(), Qt.BackgroundRole) is not None:
+                return QBrush(QColor(theme().text))
+        return value
+
+    def _data(self, node: Node, col: int, role):
         if node.kind == "show":
             return self._show_data(node.payload, col, role)
         if node.kind == "group":
@@ -179,7 +213,7 @@ class FileTreeModel(QAbstractItemModel):
                 text += "      shared: " + "   ".join(_shared_label(k, v) for k, v in show.shared.items())
             return text
         if role == Qt.BackgroundRole:
-            return QBrush(QColor(SHOW_FILL))
+            return QBrush(QColor(theme().show_fill))
         if role == Qt.FontRole:
             font = QFont()
             font.setBold(True)
@@ -208,14 +242,14 @@ class FileTreeModel(QAbstractItemModel):
             return f"[{column.title}]" if column.kind != "video" else "[varies]"
         if role == Qt.ForegroundRole:
             if col == 1 and group.level:
-                return QBrush(QColor(LEVEL_COLORS[group.level]))
+                return QBrush(QColor(theme().level_text[group.level]))
             key = self.column_key(group, col)
             if key and (key not in group.shared or show_keys.get(key) in show.shared):
-                return QBrush(QColor(DIM))  # a label, or a value the show header already gives
+                return QBrush(QColor(theme().dim))  # a label, or a value the show header already gives
         if role == Qt.BackgroundRole:
             if col == 1 and group.level:
-                return QBrush(QColor(LEVEL_FILLS[group.level]))
-            return QBrush(QColor(GROUP_FILL))
+                return QBrush(QColor(theme().level_fill[group.level]))
+            return QBrush(QColor(theme().group_fill))
         if role == Qt.FontRole:
             font = QFont()
             font.setBold(col in (0, 1))
@@ -250,16 +284,16 @@ class FileTreeModel(QAbstractItemModel):
             return cell.text
         if role == Qt.ForegroundRole:
             if col == 1 and row.level:
-                return QBrush(QColor(LEVEL_COLORS[row.level]))
+                return QBrush(QColor(theme().level_text[row.level]))
             key = self.column_key(group, col)
             if key and row.cells[key].text == MISSING and not row.cells[key].marked:
-                return QBrush(QColor(DIM))
+                return QBrush(QColor(theme().dim))
         if role == Qt.BackgroundRole:
             if col == 1 and row.level:
-                return QBrush(QColor(LEVEL_FILLS[row.level]))
+                return QBrush(QColor(theme().level_fill[row.level]))
             key = self.column_key(group, col)
             if key and row.cells[key].marked:
-                return QBrush(QColor(MARK_FILL))
+                return QBrush(QColor(theme().mark_fill))
         if role == Qt.ToolTipRole:
             if col == 0:
                 return row.relative_path
